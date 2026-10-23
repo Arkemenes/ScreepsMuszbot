@@ -50,6 +50,21 @@ function cargoResource(creep) {
     return Object.keys(creep.store).find((r) => creep.store[r] > 0);
 }
 
+// ROADMAP 0192: an empty looter goes out only with life for the round trip to the
+// mission room and back home; otherwise it retires. The check only gets stricter as
+// it walks (life falls faster than the distance), so it never flips back and forth -
+// live 2026-10-23, a dying looter crossing W7N49/W8N49 every few ticks (mustHeadHome
+// measures from the room it stands in) made the router mark W8N49 a dead end.
+function tripTooLong(creep) {
+    const ttl = creep.ticksToLive;
+    if (!ttl || creep.store.getUsedCapacity() > 0) return false;
+    const target = creep.memory.targetRoom;
+    const home = creep.memory.home;
+    if (!target || !home) return false;
+    const hops = remotes.roomDistance(creep.room.name, target) + remotes.roomDistance(target, home);
+    return ttl < hops * config.get("loot.ticksPerHop", 50) + config.get("loot.returnMargin", 50);
+}
+
 // Ticks to reach a delivery room at ~1 tick/tile, plus margin.
 function mustHeadHome(creep) {
     const ttl = creep.ticksToLive;
@@ -238,7 +253,7 @@ const looter = {
             delete creep.memory.unloading;
         }
 
-        if (!active || mustHeadHome(creep)) {
+        if (!active || mustHeadHome(creep) || tripTooLong(creep)) {
             retire(creep);
             return;
         }

@@ -14106,6 +14106,23 @@ function mineralStore(resources, freeCap) {
         looterMod.run(way.c);
         assert(way.actions.join() === "withdraw:lTomb0189:Z" && travelledTo === null,
             "0189: a looter heading out takes a tombstone it passes (got " + way.actions.join() + ")");
+
+        // ROADMAP 0192: an empty looter at home without life for the round trip retires
+        const atHome = { name: "LootMother", find: () => [], controller: { my: true } };
+        const tripLife = (ttl) => {
+            Game.time++;
+            travelledTo = null;
+            let retired = false;
+            const l = mkLooter(atHome, {}, 500);
+            l.c.ticksToLive = ttl;
+            l.c.suicide = () => { retired = true; };
+            looterMod.run(l.c);
+            return travelledTo + ":" + retired;
+        };
+        const fresh = tripLife(1400);
+        const dying = tripLife(120); // 1 hop out + 1 back = 2 x 50 + 50 > 120
+        assert(fresh === RN + ":false" && dying === "null:true",
+            "0192: an empty looter without life for the round trip retires instead of heading out (" + fresh + ", " + dying + ")");
     }
 
     tower.store = { energy: 500 };
@@ -19111,3 +19128,4 @@ require("./roomVisualCases")(PROJECT, assert);
 require("./terminalMessengerCases")(PROJECT, assert);
 require("./terminalRelayExecutionCases")(PROJECT, assert);
 require("./helperCases")(PROJECT, assert);
+require("./deadEndBorderCases")(PROJECT, assert);

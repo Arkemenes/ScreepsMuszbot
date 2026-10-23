@@ -395,11 +395,26 @@ function travelMatrix(roomName, roadCost, opts, fallback) {
 // resets one early without waiting it out.
 function isKnownDeadEnd(roomName) {
     const mem = Memory.rooms[roomName];
-    if (remotes.isAllyOwned(roomName)) {
+    if (remotes.isAllyOwned(roomName) || (mem && mem.routeDeadEndUntil && bordersMine(roomName))) {
         if (mem && mem.routeDeadEndUntil) delete mem.routeDeadEndUntil;
         return false;
     }
     return !!(mem && mem.routeDeadEndUntil && mem.routeDeadEndUntil > Game.time);
+}
+
+// ROADMAP 0192: a room next to one of mine is that room's way in and out, never a
+// shared dead end. Live 2026-10-23: W8N49 and W6N49, the only exits of W7N49 (walls
+// north and south), were both marked, so the room graph had no way out of W7N49 and
+// every creep born there - looters, helpers - stood at home for thousands of ticks.
+// A real trap there is still left to each creep's own _routeAvoid / retreat.
+function bordersMine(roomName) {
+    const exits = mapExits.exits(roomName);
+    if (!exits) return false;
+    for (const dir in exits) {
+        const room = Game.rooms[exits[dir]];
+        if (remotes.isMine(exits[dir]) || (room && room.controller && room.controller.my)) return true;
+    }
+    return false;
 }
 
 function markDeadEnd(roomName) {
@@ -410,7 +425,7 @@ function markDeadEnd(roomName) {
     // transient (search-space constraints, a build in progress) that a
     // shared, TTL'd mark would otherwise block every creep's routing on
     // for no reason. Confirmed live: exactly this happened.
-    if (remotes.isMine(roomName) || remotes.isAllyOwned(roomName)) return;
+    if (remotes.isMine(roomName) || remotes.isAllyOwned(roomName) || bordersMine(roomName)) return;
 
     const alreadyKnown = isKnownDeadEnd(roomName);
     const ticks = config.get("routing.deadEndTicks", 10000);
@@ -1303,6 +1318,10 @@ function moveToRoom(creep, toRoomName, opts) {
         // point retreatFrom() the wrong way otherwise.
         creep.memory._routeStackDest = toRoomName;
         creep.memory._routeStack = [];
+        // ROADMAP 0192: the bounce trail belongs to one trip too - a creep whose role
+        // flips between two destinations across a border (A->B->A->B) is not
+        // bouncing off a dead end, and isBouncing() used to mark B for everyone
+        creep.memory._routeTrail = [];
         creep.memory._routeNoPathTicks = 0;
         delete creep.memory._routeRetreatTo;
         delete creep.memory._realRoute;
