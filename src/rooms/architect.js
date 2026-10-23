@@ -104,8 +104,8 @@ function planCity(room, opts) {
     }
 
     const existingPlan = planStore.getPlan(roomName);
-    // ROADMAP 0162: the preview is tier 2 (paused below the low band)
-    if (existingPlan && config.get("planner.visualizeEnabled", true) && cpuTier.allows("planPreview")) {
+    // ROADMAP 0190: how often the preview shows depends on the CPU bucket band
+    if (existingPlan && config.get("planner.visualizeEnabled", true) && previewDue()) {
         const redraw = planScanDue(
             roomName + ":visualize",
             room,
@@ -1505,6 +1505,14 @@ global.destroyUnplannedRoads = destroyUnplannedRoads;
 // last one tick). The drawn result is kept in the heap as RoomVisual.export() text and
 // replayed with import() until planScanDue() asks for a redraw or the plan changes.
 let planVisualCache = {};
+// ROADMAP 0190: planner.visualizeEveryByBand[band] = N shows the preview one tick in N
+// (on the Game.time grid, all rooms together); 0 = off. A room visual lasts one tick,
+// so N > 1 blinks - it trades a steady overlay for CPU while the bucket is low.
+function previewDue() {
+    const every = Math.floor(Number(config.get("planner.visualizeEveryByBand." + cpuTier.band(), 1)));
+    return every >= 1 && Game.time % every === 0;
+}
+
 function drawPlanPreview(room, plan, redraw) {
     const visual = room.visual;
     const cached = planVisualCache[room.name];
@@ -1676,6 +1684,7 @@ module.exports = planCity;
 // exposed for the offline smoke test only (0013: stamp scoring)
 module.exports.findStampLocation = findStampLocation;
 module.exports.drawPlanPreview = drawPlanPreview;
+module.exports.previewDue = previewDue;
 module.exports.existingBuiltNear = existingBuiltNear;
 module.exports.firstSpawnAnchor = firstSpawnAnchor;
 module.exports.unclaimedBuiltTowers = unclaimedBuiltTowers;

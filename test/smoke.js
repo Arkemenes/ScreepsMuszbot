@@ -971,6 +971,23 @@ assert(planStore.getPlan("Wmig") === null,
     architect.drawPlanPreview(room, { buildings: plan.buildings.slice(0, 1) }, false);
     assert(drawn === 3 && imported.length === 1, "ARK-116: a new plan object is drawn afresh even off the redraw grid");
     delete Game.rooms.Wvis;
+
+    // ROADMAP 0190: preview frequency by bucket band - critical off, low 1/5, normal 1/3, full every tick
+    const tier = require(path.join(PROJECT, "src/utils/cpuTier"));
+    const savedBucket = Game.cpu.bucket, savedTime = Game.time;
+    const shown = {};
+    for (const [band, bucket] of [["critical", 500], ["low", 2000], ["normal", 5000], ["full", 10000]]) {
+        Game.cpu.bucket = bucket;
+        shown[band] = 0;
+        for (let i = 0; i < 15; i++) {
+            Game.time = 300000 + i;
+            tier.reset();
+            if (architect.previewDue()) shown[band]++;
+        }
+    }
+    Game.cpu.bucket = savedBucket; Game.time = savedTime; tier.reset();
+    assert(shown.critical === 0 && shown.low === 3 && shown.normal === 5 && shown.full === 15,
+        "0190: the plan preview shows by bucket band (" + JSON.stringify(shown) + ")");
 }
 
 // --- 0010: a planned room's planCity early-exits before floodFill ----

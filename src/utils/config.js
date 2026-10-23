@@ -682,8 +682,10 @@ const defaults = {
         // planCity() won't spend a tick's CPU below this bucket
         minBucket: 500,
         maxSitesPerRoom: 8,
-        // plan preview: shown every tick from a heap replay, redrawn on change or every N ticks
+        // plan preview: shown from a heap replay, redrawn on change or every N ticks
         visualizeRedrawInterval: 50,
+        // ROADMAP 0190: show the preview one tick in N per CPU bucket band (0 = off)
+        visualizeEveryByBand: { critical: 0, low: 5, normal: 3, full: 1 },
     },
     traffic: {
         roadThreshold: 50,
@@ -1007,7 +1009,7 @@ const defaults = {
             creep: 0, traffic: 0, rampart: 0, structure: 0, energyLedger: 0, intentMeter: 0, stats: 0,
             plan: 1, terminalOps: 1, energyBalancing: 1, energyReport: 1, labReport: 1, boostLogistics: 1, craftLedger: 1, market: 1,
             intelRemote: 1,
-            craftPlanner: 2, marketFlip: 2, swingTrade: 2, cpuReport: 2, planPreview: 2,
+            craftPlanner: 2, marketFlip: 2, swingTrade: 2, cpuReport: 2,
             pixel: 3, raiding: 3, layoutPreview: 3, labRefine: 3,
         },
         // full band only: existing intervals divided / budgets multiplied by factor
