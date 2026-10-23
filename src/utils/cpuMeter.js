@@ -4,6 +4,7 @@
 //   L0  modules     guard()ed subsystems          (always on)
 //   L1  roles       creep role                    (always on)
 //       structures  structure type                (always on)
+//       creepRooms  creep CPU by room it works for (memory.home, else current room; ROADMAP 0191)
 //       spans       named hot points              (always on, inclusive of children)
 //       tick        what no guard covers          (entry = CPU already used when loop() starts,
 //                                                  prelude = profiler/Memory wrappers)
@@ -17,7 +18,7 @@ const accounting = require("./cpuAccounting");
 // intents (ARK-116): flat 0.2 CPU per successful game action, from utils/intentMeter -
 // cpu is count * 0.2, calls the action count; not part of the module sums (it is a
 // share of what the modules/roles already measured).
-const GROUPS = ["modules", "roles", "structures", "spans", "tick", "intents"];
+const GROUPS = ["modules", "roles", "structures", "creepRooms", "spans", "tick", "intents"];
 
 function fresh() {
     const groups = {};

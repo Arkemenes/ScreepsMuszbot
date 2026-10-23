@@ -953,6 +953,25 @@ const defaults = {
         // pending target AND spare energy, without growing forever
         autoscaleMaxCount: 6,
     },
+    // ROADMAP 0191 (rooms/helping.js): a strong mother lends full-size workers to a
+    // small room of mine instead of that room fielding many tiny ones
+    helpers: {
+        enabled: true,
+        // a room of mine below this energy capacity (RCL <= 4) can be helped
+        maxTargetCapacity: 1800,
+        minMotherRcl: 7,
+        minMotherStorage: 50000,
+        // one 16-WORK helper already spends about a 2-source room's whole income
+        perRoom: 1,
+        maxHops: 4,
+        // loaded WORK/CARRY/MOVE: ~50 tiles a room at 2 ticks a tile
+        ticksPerHop: 100,
+        // a mother only helps a room the helper reaches with this much life left
+        minWorkTicks: 500,
+        // renew a helper standing next to a spawn of its room (it keeps working)
+        renew: false,
+        renewBelowTicks: 1000,
+    },
     excuseMe: {
         // utils/excuseMe.js (ROADMAP 0044): how many single-file parked
         // allies deep travel() will ask to step aside at once - a corridor

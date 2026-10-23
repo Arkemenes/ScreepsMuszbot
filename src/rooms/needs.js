@@ -15,6 +15,7 @@ const autoscale = require("../utils/autoscale");
 const nonEnergyLogistics = require("../utils/nonEnergyLogistics");
 const onDemandPopulation = require("./onDemandPopulation");
 const noStorageEconomy = require("./noStorageEconomy");
+const helping = require("./helping");
 
 let builtTick = -1;
 let cache = {};
@@ -664,7 +665,24 @@ function compute(room) {
     // final desired upgrader population without persisting a stale counter.
     wanted.upgrader = Math.max(0, wanted.upgrader - convertedUpgraders);
 
+    coverWithHelpers(room, wanted);
+
     return wanted;
+}
+
+// ROADMAP 0191: helpers working for (or on their way to) this room cover its own
+// worker slots by WORK parts - a local worker has as many WORK as the room can buy
+// (scaledBody of WORK/CARRY/MOVE, 200 energy each, at most 16). Upgrader slots go
+// first; a builder slot only once every upgrader slot is covered.
+function coverWithHelpers(room, wanted) {
+    const helperWork = helping.helperWork(room.name);
+    if (!helperWork) return;
+    const localWork = Math.max(1, Math.min(16, Math.floor(room.energyCapacityAvailable / 200)));
+    let covered = Math.floor(helperWork / localWork);
+    const upgraders = Math.min(wanted.upgrader || 0, covered);
+    wanted.upgrader = (wanted.upgrader || 0) - upgraders;
+    covered -= upgraders;
+    wanted.builder = Math.max(0, (wanted.builder || 0) - covered);
 }
 
 // The headcount a room wants moves slowly (RCL, structures, stock levels), but compute()
@@ -694,4 +712,4 @@ function invalidate(roomName) {
     delete cache[roomName];
 }
 
-module.exports = { roomNeeds, pressuredOutputHaulerFloor, invalidate, mineralHaulerMarginal, mineralOperationActive };
+module.exports = { roomNeeds, pressuredOutputHaulerFloor, invalidate, mineralHaulerMarginal, mineralOperationActive, coverWithHelpers };

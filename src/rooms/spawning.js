@@ -47,6 +47,27 @@ function energyStructuresForSpawn(room, spawn) {
         .map((entry) => entry.structure);
 }
 
+// ROADMAP 0191: a helper (rooms/helping.js) already standing next to a spawn of the
+// room it works for is renewed there - it keeps building/upgrading while the spawn does
+// it, so nothing walks anywhere. helpers.renew is off by default; the room must have
+// energy to spare (renew.minEnergyRatio), the same bar as the general renew below.
+function renewHelpers(room, spawns) {
+    if (!config.get("helpers.renew", false) || room.energyCapacityAvailable <= 0 ||
+        room.energyAvailable / room.energyCapacityAvailable < config.get("renew.minEnergyRatio", 0.8)) {
+        return spawns;
+    }
+    const below = config.get("helpers.renewBelowTicks", 1000);
+    const helpers = census.creepsByRole(room.name, "helper").filter((c) =>
+        c.memory.home === room.name && c.ticksToLive !== undefined && c.ticksToLive < below);
+    if (!helpers.length) return spawns;
+    return spawns.filter((spawn) => {
+        const candidate = helpers.find((c) => spawn.pos.getRangeTo(c) <= 1);
+        if (!candidate || spawn.renewCreep(candidate) !== OK) return true;
+        energyLedger.record(room.name, "renew", energyLedger.renewCost(candidate.body));
+        return false;
+    });
+}
+
 // ROADMAP 0045, old_1 parity: an idle spawn opportunistically renews an
 // adjacent, expensive, near-death creep instead of always letting it die
 // and paying a full spawn cycle for the replacement. Purely opportunistic -
@@ -57,6 +78,7 @@ function energyStructuresForSpawn(room, spawn) {
 // spawns idle, there's no queue to protect, so a creep is left to die and
 // get replaced normally instead of spending energy on renew.
 function renewIdleSpawns(room, spawns, totalSpawns) {
+    spawns = renewHelpers(room, spawns);
     const busyRatio = totalSpawns > 0
         ? (totalSpawns - spawns.length) / totalSpawns
         : 0;
@@ -136,6 +158,7 @@ function spawnCreeps(room) {
         !underAttack &&
         !raiding.hasPendingSquad(room) &&
         (!creepLogic.looter || !creepLogic.looter.wanted(room)) &&
+        (!creepLogic.helper || !creepLogic.helper.wanted(room)) &&
         verdict &&
         verdict.needs === needsNow &&
         verdict.creeps === creepsNow &&
@@ -226,6 +249,7 @@ function spawnCreeps(room) {
             type === "raider" ||
             type === "squadDismantler" ||
             type === "pioneer" ||
+            type === "helper" ||
             queued[type]
         ) {
             continue;
@@ -263,6 +287,17 @@ function spawnCreeps(room) {
         creepLogic.pioneer.spawn(room)
     ) {
         const data = creepLogic.pioneer.spawnData(room);
+        if (data) requests.push(data);
+    }
+
+    // ROADMAP 0191: a big helper for a small room of mine - luxury too, like the pioneer
+    if (
+        !requests.length &&
+        !underAttack &&
+        creepLogic.helper &&
+        creepLogic.helper.spawn(room)
+    ) {
+        const data = creepLogic.helper.spawnData(room);
         if (data) requests.push(data);
     }
 

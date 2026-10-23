@@ -15,6 +15,7 @@ let creepLogic = {
     scout: require("./scout"),
     raider: require("./raider"),
     looter: require("./looter"), // ROADMAP 0177
+    helper: require("./helper"), // ROADMAP 0191
     squadDismantler: require("./squadDismantler"),
 };
 

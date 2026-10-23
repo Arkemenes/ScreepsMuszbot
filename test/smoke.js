@@ -490,6 +490,14 @@ assert(!threw, "main.loop() ran 3 ticks without throwing" +
     (threw ? "\n      " + (threw.stack || threw) : ""));
 assert(!Memory.squads.deadMain0181 && !logs.some((line) => line.startsWith("[squads]")),
     "0181: the guarded main-loop maintenance removes dead squads independently of creep roles");
+{
+    // ROADMAP 0191: creep CPU is also metered by the room each creep works for
+    const meter = require(path.join(PROJECT, "src/utils/cpuMeter"));
+    const shown = meter.snapshot() || meter.live();
+    const byRoom = Object.keys(shown.creepRooms || {});
+    assert(byRoom.length > 0 && byRoom.every((r) => typeof r === "string" && r !== "undefined"),
+        "0191: creep CPU is metered by the room each creep works for (" + byRoom.join() + ")");
+}
 
 const guarded = logs.filter((l) =>
     /^\[(plan|intel|spawn|creep|structure|stats):/.test(l)
@@ -19102,3 +19110,4 @@ require("./bootstrapStorageCases")(PROJECT, assert);
 require("./roomVisualCases")(PROJECT, assert);
 require("./terminalMessengerCases")(PROJECT, assert);
 require("./terminalRelayExecutionCases")(PROJECT, assert);
+require("./helperCases")(PROJECT, assert);

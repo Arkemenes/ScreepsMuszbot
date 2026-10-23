@@ -174,7 +174,7 @@ function meterKey(label) {
     const i = label.indexOf(":");
     return i < 0 ? label : label.slice(0, i);
 }
-function guard(label, fn, group, key) {
+function guard(label, fn, group, key, group2, key2) {
     const module = meterKey(label);
     if (!cpuTier.allows(module)) { cpuTier.skip(module); return; }
     const start = Game.cpu.getUsed();
@@ -186,6 +186,7 @@ function guard(label, fn, group, key) {
     const used = Game.cpu.getUsed() - start;
     cpuMeter.record("modules", module, used);
     if (group) cpuMeter.record(group, key, used);
+    if (group2) cpuMeter.record(group2, key2, used);
 }
 // Console: cpuTop(n=15) prints the heaviest modules / roles / structures / spans of the
 // window in progress (cpuTop(0) prints and restarts it); "unguarded" is whatever the
@@ -404,7 +405,7 @@ module.exports.loop = function () {
                     guard("creep:" + name, () => {
                         try { utils.traffic.record(creep); } catch (e) { console.log("[traffic:" + name + "] " + (e && e.stack ? e.stack : e)); }
                         creepLogic[role].run(creep);
-                    }, "roles", role);
+                    }, "roles", role, "creepRooms", creep.memory.home || creep.room.name);
                 } else {
                     guard("traffic:" + name, () => utils.traffic.record(creep));
                 }

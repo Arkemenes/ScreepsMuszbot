@@ -73,7 +73,7 @@ async function cpu(n) {
         ", max tick " + m.maxTick + (m.includesReset ? " [includes global reset]" : ""));
     console.log("bucket balance " + a.validTicks + "/" + a.ticks + " ticks: inferred " + a.used + "/tick, warm " + a.warmUsed +
         ", residual " + a.residual + ", max " + a.maxUsed);
-    ["modules", "roles", "structures", "spans", "tick"].forEach((g) => printTop(g, m[g], n));
+    ["modules", "roles", "structures", "creepRooms", "spans", "tick"].forEach((g) => printTop(g, m[g], n));
     if (m.fns) {
         console.log("[fns] (last profile session)");
         Object.keys(m.fns).forEach((k) => console.log("  " + k.padEnd(40) + " self " + m.fns[k].self + "  total " + m.fns[k].total));
