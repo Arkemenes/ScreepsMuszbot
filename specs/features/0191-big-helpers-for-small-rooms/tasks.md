@@ -9,9 +9,10 @@ enfileira (luxo) e renova (opcional); `cpuMeter` ganha `creepRooms`.
 - [x] 3. `roles/helper.js` + registro em `roles/index.js` `(AC4, AC7)`
 - [x] 4. Spawn: luxo + veredito ocioso; reposição antecipada `(AC5)`
 - [x] 5. `needs.coverWithHelpers` `(AC6)`
-- [x] 6. Renew oportunista em `spawning.renewIdleSpawns` `(AC8)`
+- [x] 6. Renew em `spawning.renewIdleSpawns` `(AC8)`
+- [x] 6b. Modo renew para alvos longe: `helping.renewMode`, `helper.renewTrip`, alcance/viagem vazia, cobertura até `renewGiveUpTicks` `(AC9, AC10)`
 - [x] 7. `test/helperCases.js`; smoke verde; bundle
-- [ ] 8. Aceite live `(AC9)`
+- [ ] 8. Aceite live `(AC11)`
 
 ## Notes
 

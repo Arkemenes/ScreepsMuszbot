@@ -37,15 +37,25 @@ sala para medir antes/depois.
   "nada a spawnar".
 - `rooms/needs.js` `coverWithHelpers`: WORK dos helpers cobre vagas locais de
   upgrader e depois de builder (WORK local = capacidade/200, máx 16).
-- Renew oportunista (`helpers.renew`, desligado): só helper já adjacente a um
-  spawn da sala que ajuda, TTL < `helpers.renewBelowTicks` (1000), sala com
-  energia ≥ `renew.minEnergyRatio`.
+- Modo renew (pedido do usuário 2026-10-23, alvos longe): com `helpers.renew`
+  `"far"` (padrão), um alvo cuja viagem carregada passa de
+  `helpers.renewTravelTicks` (250, ~3 salas) recebe um helper com
+  `memory.renew`: viaja vazio (1 tick/tile, `helpers.ticksPerHopEmpty` 50),
+  alcance até `helpers.maxHopsRenew` (10) e, abaixo de
+  `helpers.renewBelowTicks` (300), vai ao spawn da sala e é renovado até
+  `helpers.renewUntilTicks` (1400). Sem ganho de vida por
+  `helpers.renewWaitTicks` (100), volta ao trabalho por 100 ticks. A mãe só
+  repõe quando ele cai abaixo de `helpers.renewGiveUpTicks` (150). A sala
+  guarda `helpers.renewMinEnergyRatio` (0,5) da energia de spawn. `true` =
+  todo helper renova se estiver no spawn; `false` = só reposição antecipada.
+  Conta: 8 salas = 400–800 ticks de viagem por vida nova (27–53%) contra ~100
+  ticks no spawn a cada 1200 de vida (~8%), mesma energia.
 
 ## Out of scope
 
 - Segundo link da E5N41 (fase 3, feature própria).
-- Levar o helper até o spawn só para renovar (custa o mesmo que a viagem:
-  ~100 ticks parado para +1200 de vida).
+- Renew para alvos perto (≤ ~2 salas): a reposição antecipada custa o mesmo
+  e não gasta energia da sala pequena.
 
 ## Acceptance criteria
 
@@ -56,8 +66,10 @@ sala para medir antes/depois.
 5. `"0191: the replacement is spawned before the current helper dies"`
 6. `"0191: helper WORK covers the small room's upgrader slots first, then the builder"`
 7. `"0191: a helper loads at the mother, travels, then works as a builder"`
-8. `"0191: a helper next to its room's spawn is renewed only with helpers.renew"`
-9. In-game: `creepRooms` de W4N49/W9N49 cai e a contagem de creeps delas
+8. `"0191: only a renew-mode helper next to its room's spawn is renewed"`
+9. `"0191: a renew-mode helper walks to its spawn, waits, and works again once renewed or stuck"`
+10. `"0191: a far room is helped in renew mode only, and its renewing helper is replaced only once renew fails"`
+11. In-game: `creepRooms` de W4N49/W9N49 cai e a contagem de creeps delas
    diminui ao longo de ~1 vida (os locais atuais morrem naturalmente).
 
 ## Constitution check

@@ -129,21 +129,80 @@ module.exports = function (project, assert) {
         builder.run = savedRun;
         routing.travelToRoom = savedTravel;
 
-        // --- renew only next to its own room's spawn, only with helpers.renew
+        // --- renew at the spawn: "far" (default) only renew-mode helpers, false none
         creeps = {};
         const renewed = [];
+        const spawnPos = new RoomPosition(25, 26, "HlpSmall"); // next to the spawn at 25,25
         rooms.HlpSmall.spawn.renewCreep = (c) => { renewed.push(c.name); return OK; };
-        const old = mkHelper("hlpRenew", "HlpSmall", 600); // pos 25,26 is next to the spawn at 25,25
+        const low = mkHelper("hlpRenew", "HlpSmall", 250);
+        const renewOnce = () => { tick(); return spawning.renewIdleSpawns(rooms.HlpSmall, [rooms.HlpSmall.spawn], 1).length; };
+        const nearMode = renewOnce();
+        low.c.memory.renew = true;
+        const renewMode = renewOnce();
+        low.c.pos = new RoomPosition(10, 10, "HlpSmall");
+        const apart = renewOnce();
+        low.c.pos = spawnPos;
+        Memory.settings.helpers = { renew: false };
+        const off = renewOnce();
+        Memory.settings.helpers = {};
+        assert(nearMode === 1 && renewMode === 0 && apart === 1 && off === 1 && renewed.join() === "hlpRenew",
+            "0191: only a renew-mode helper next to its room's spawn is renewed (" + renewed.join() + ")");
+
+        // --- the renew trip: walk to the spawn, wait there, back to work when renewed or stuck
+        creeps = {};
+        let worked = 0;
+        builder.run = () => { worked++; };
+        const trip = mkHelper("hlpTrip", "HlpSmall", 250);
+        trip.c.memory.renew = true;
+        trip.c.pos = new RoomPosition(10, 10, "HlpSmall");
         tick();
-        const offResult = spawning.renewIdleSpawns(rooms.HlpSmall, [rooms.HlpSmall.spawn], 1).length;
-        Memory.settings.helpers = { renew: true };
+        helperRole.run(trip.c);
+        const walked = trip.actions.join() === "moveTo" && worked === 0 && trip.c.memory.renewing === true;
+        trip.c.pos = spawnPos;
+        trip.actions.length = 0;
         tick();
-        const onResult = spawning.renewIdleSpawns(rooms.HlpSmall, [rooms.HlpSmall.spawn], 1).length;
-        old.c.pos = new RoomPosition(10, 10, "HlpSmall");
+        helperRole.run(trip.c);
+        const waited = trip.actions.length === 0 && worked === 0;
+        trip.c.ticksToLive = 1400;
         tick();
-        const farResult = spawning.renewIdleSpawns(rooms.HlpSmall, [rooms.HlpSmall.spawn], 1).length;
-        assert(offResult === 1 && onResult === 0 && farResult === 1 && renewed.join() === "hlpRenew",
-            "0191: a helper next to its room's spawn is renewed only with helpers.renew (" + renewed.join() + ")");
+        helperRole.run(trip.c);
+        const backToWork = worked === 1 && !trip.c.memory.renewing;
+        trip.c.ticksToLive = 250;
+        tick();
+        helperRole.run(trip.c); // a new trip starts
+        now += 101; // no life gained since
+        tick();
+        helperRole.run(trip.c);
+        const gaveUp = worked === 2 && !trip.c.memory.renewing && trip.c.memory.renewPauseUntil > Game.time;
+        builder.run = savedRun;
+        assert(walked && waited && backToWork && gaveUp,
+            "0191: a renew-mode helper walks to its spawn, waits, and works again once renewed or stuck (" +
+            [walked, waited, backToWork, gaveUp].join() + ")");
+
+        // --- far targets: renew mode reaches them, and a renewing helper is not replaced early
+        creeps = {};
+        hops["HlpNear>HlpRemote"] = 6;
+        hops["HlpFar>HlpRemote"] = 7;
+        rooms.HlpRemote = mkRoom("HlpRemote", 2, 500, undefined);
+        tick();
+        const farMother = helping.motherFor("HlpRemote");
+        const farData = helperRole.spawnData(rooms.HlpNear);
+        const nearData = helperRole.spawnData(rooms.HlpNear) && helping.renewMode("HlpNear", "HlpSmall");
+        mkHelper("hlpRemote", "HlpRemote", 200, { memory: { role: "helper", home: "HlpRemote", mother: "HlpNear", renew: true } });
+        tick();
+        const coveredAt200 = helperRole.spawnData(rooms.HlpNear).memory.home; // HlpRemote covered -> HlpSmall next
+        creeps.hlpRemote.ticksToLive = 100;
+        tick();
+        const replacedAt100 = helperRole.spawnData(rooms.HlpNear).memory.home;
+        Memory.settings.helpers = { renew: false };
+        tick();
+        const withoutRenew = helping.motherFor("HlpRemote");
+        Memory.settings.helpers = {};
+        delete rooms.HlpRemote;
+        assert(farMother === "HlpNear" && farData.memory.home === "HlpRemote" && farData.memory.renew === true &&
+            nearData === false && coveredAt200 === "HlpSmall" && replacedAt100 === "HlpRemote" && withoutRenew === null,
+            "0191: a far room is helped in renew mode only, and its renewing helper is replaced only once renew fails (" +
+            [farMother, coveredAt200, replacedAt100, withoutRenew].join() + ")");
     } finally {
         builder.run = savedRun;
         routing.travelToRoom = savedTravel;

@@ -964,13 +964,27 @@ const defaults = {
         // one 16-WORK helper already spends about a 2-source room's whole income
         perRoom: 1,
         maxHops: 4,
-        // loaded WORK/CARRY/MOVE: ~50 tiles a room at 2 ticks a tile
+        // loaded WORK/CARRY/MOVE: ~50 tiles a room at 2 ticks a tile; empty, 1
         ticksPerHop: 100,
+        ticksPerHopEmpty: 50,
         // a mother only helps a room the helper reaches with this much life left
         minWorkTicks: 500,
-        // renew a helper standing next to a spawn of its room (it keeps working)
-        renew: false,
-        renewBelowTicks: 1000,
+        // renew mode: "far" = targets more than renewTravelTicks away (loaded) keep one
+        // helper alive by renewing it at the target's spawn instead of replacing it;
+        // true = every helper; false = never (replacement ahead of time only)
+        renew: "far",
+        renewTravelTicks: 250,
+        // renew mode reaches this far (it walks there once, empty)
+        maxHopsRenew: 10,
+        // walk to the spawn below this life, renew up to renewUntilTicks
+        renewBelowTicks: 300,
+        renewUntilTicks: 1400,
+        // no life gained for this long at the spawn -> back to work for 100 ticks
+        renewWaitTicks: 100,
+        // a renew-mode helper with less life than this is replaced by the mother
+        renewGiveUpTicks: 150,
+        // the helper's room keeps this share of its spawn energy for its own spawning
+        renewMinEnergyRatio: 0.5,
     },
     excuseMe: {
         // utils/excuseMe.js (ROADMAP 0044): how many single-file parked

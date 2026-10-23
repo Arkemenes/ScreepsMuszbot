@@ -47,18 +47,22 @@ function energyStructuresForSpawn(room, spawn) {
         .map((entry) => entry.structure);
 }
 
-// ROADMAP 0191: a helper (rooms/helping.js) already standing next to a spawn of the
-// room it works for is renewed there - it keeps building/upgrading while the spawn does
-// it, so nothing walks anywhere. helpers.renew is off by default; the room must have
-// energy to spare (renew.minEnergyRatio), the same bar as the general renew below.
+// ROADMAP 0191: a helper (rooms/helping.js) next to an idle spawn of the room it works
+// for is renewed there. helpers.renew "far" (default) renews only renew-mode helpers
+// (memory.renew, far targets - they walk here on purpose, roles/helper.js renewTrip);
+// true renews any helper that happens to stand there; false none. The room keeps
+// helpers.renewMinEnergyRatio of its spawn energy for its own spawning.
 function renewHelpers(room, spawns) {
-    if (!config.get("helpers.renew", false) || room.energyCapacityAvailable <= 0 ||
-        room.energyAvailable / room.energyCapacityAvailable < config.get("renew.minEnergyRatio", 0.8)) {
+    const setting = config.get("helpers.renew", "far");
+    if (setting === false || room.energyCapacityAvailable <= 0 ||
+        room.energyAvailable / room.energyCapacityAvailable < config.get("helpers.renewMinEnergyRatio", 0.5)) {
         return spawns;
     }
-    const below = config.get("helpers.renewBelowTicks", 1000);
+    const below = config.get("helpers.renewBelowTicks", 300);
+    const until = config.get("helpers.renewUntilTicks", 1400);
     const helpers = census.creepsByRole(room.name, "helper").filter((c) =>
-        c.memory.home === room.name && c.ticksToLive !== undefined && c.ticksToLive < below);
+        c.memory.home === room.name && c.ticksToLive !== undefined && c.ticksToLive < until &&
+        (setting === true || c.memory.renew) && (c.memory.renewing || c.ticksToLive < below));
     if (!helpers.length) return spawns;
     return spawns.filter((spawn) => {
         const candidate = helpers.find((c) => spawn.pos.getRangeTo(c) <= 1);
