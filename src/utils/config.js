@@ -503,8 +503,9 @@ const defaults = {
         // User default (2026-10-17); an explicit Memory setting still overrides it.
         reuseOrderBook: true,
         sendConfirmationTicks: 2,
-        // operations' state machines run every N ticks (a terminal cooldown is 10)
-        tickInterval: 5,
+        // operations' state machines run every N ticks (a terminal cooldown is 10);
+        // ROADMAP 0188: 5 -> 10, a deal/hand-off is still noticed within one cooldown
+        tickInterval: 10,
         // ROADMAP 0098: a SELL stages its goods in the terminal in batches of
         // at most `buffer = min(saleBufferAmount, capacity * saleBufferCapacityRatio)`.
         // Raised to 85% of the terminal (2026-09-24): the old 10000/0.1 pair
@@ -557,6 +558,9 @@ const defaults = {
         // nothing of higher priority (hungry spawn/extension, critical tower, storage below reserve)
         // appeared; 1 = pick again every tick (old behaviour)
         deliverRepickTicks: 5,
+        // ROADMAP 0188: an empty battlefield-loot scan of a room is reused this many ticks
+        // while its drop/tombstone/ruin counts stay the same; 1 = scan every tick
+        battlefieldLootIdleTicks: 5,
         // a source container needs more than this much energy before a
         // hauler bothers with the trip
         minContainerLoad: 1000,
@@ -693,6 +697,8 @@ const defaults = {
         reserveHealthyTicks: 3000,
     },
     routing: {
+        // ROADMAP 0188: heap lifetime of a rooms/remotes.roomDistance hop count
+        roomDistanceTicks: 1500,
         // Unsafe transit is learned dynamically, without changing diplomacy.
         avoidPlayers: [],
         learnAllyAttacks: true,
@@ -876,6 +882,10 @@ const defaults = {
         returnMargin: 50,
         // Heap reuse of a looter's delivery pick while it stays in one room.
         deliveryCacheTicks: 20,
+        // ROADMAP 0188: a looter keeps its pile this long before a new path search
+        pileRepickTicks: 10,
+        // ROADMAP 0189: on the way out, take drops/tombstones/ruins this close; 0 = off
+        wayPickupRange: 10,
         // ROADMAP 0187: 2+ looters form a relay chain over equal path
         // segments; lootRoom(target, mother, {relay:false}) opts one mission out.
         relay: true,

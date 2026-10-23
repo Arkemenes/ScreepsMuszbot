@@ -75,21 +75,20 @@ function isAllyOwned(roomName) {
     return !!(ownerName && isAlly(ownerName));
 }
 
-// Room-to-room hop count (not path length) - cheap and cached per tick, used
-// only to cap how far a remote is allowed to be.
-let routeTick = -1;
-let routeCache = {};
+// Room-to-room hop count (not path length). The world map is static, so the
+// heap keeps each hop count for routing.roomDistanceTicks (ROADMAP 0188) -
+// looters ask it every tick, once per owned room per delivery pick.
+const routeCache = new Map(); // "from:to" -> { dist, tick }
 function roomDistance(fromRoomName, toRoomName) {
-    if (routeTick !== Game.time) {
-        routeTick = Game.time;
-        routeCache = {};
-    }
     const key = fromRoomName + ":" + toRoomName;
-    if (routeCache[key] !== undefined) return routeCache[key];
+    const ttl = config.get("routing.roomDistanceTicks", 1500);
+    const hit = routeCache.get(key);
+    if (hit && Game.time >= hit.tick && Game.time - hit.tick < ttl) return hit.dist;
 
     const route = Game.map.findRoute(fromRoomName, toRoomName);
     const dist = route === ERR_NO_PATH || !route ? Infinity : route.length;
-    routeCache[key] = dist;
+    if (routeCache.size >= 2000) routeCache.clear();
+    routeCache.set(key, { dist, tick: Game.time });
     return dist;
 }
 
@@ -454,6 +453,7 @@ module.exports = {
     isForeignOwned,
     isAllyOwned,
     roomDistance,
+    resetRoomDistances: () => routeCache.clear(),
     nearestOwnedRoom,
     eligible,
     active,

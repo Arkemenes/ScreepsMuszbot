@@ -1352,6 +1352,24 @@ function battlefieldLootJob(room) {
     return { kind: "battlefieldLoot", from: pile, to, dropped, resourceType };
 }
 
+// ROADMAP 0188: run() asks this once per empty hauler per tick, but the answer is
+// per room - share it within the tick, and keep a "nothing here" for
+// hauler.battlefieldLootIdleTicks while no drop/tombstone/ruin appears or vanishes.
+const roomLootJobs = new Map(); // room name -> { tick, sig, job }
+function roomLootJob(room) {
+    const sig = roomCache.droppedResources(room).length + ":" +
+        roomCache.tombstones(room).length + ":" + roomCache.ruins(room).length;
+    const memo = roomLootJobs.get(room.name);
+    if (memo && memo.sig === sig && Game.time >= memo.tick) {
+        if (memo.tick === Game.time) return memo.job;
+        if (!memo.job && Game.time - memo.tick < config.get("hauler.battlefieldLootIdleTicks", 5)) return null;
+    }
+    if (roomLootJobs.size > 30) roomLootJobs.clear();
+    const job = cpuMeter.span("hauler.battlefieldLoot", () => battlefieldLootJob(room));
+    roomLootJobs.set(room.name, { tick: Game.time, sig, job });
+    return job;
+}
+
 function clearLootJob(creep) {
     delete creep.memory.lootJob;
     nonEnergyLogistics.release(creep);
@@ -1848,10 +1866,7 @@ var hauler = {
             // a fresh lootJob mid-trip (runLootJob commits to finishing one
             // it's already on, same as the rest of this file's job idiom).
             if (creep.store.getUsedCapacity() === 0) {
-                const loot = cpuMeter.span(
-                    "hauler.battlefieldLoot",
-                    () => battlefieldLootJob(creep.room)
-                );
+                const loot = roomLootJob(creep.room);
                 if (loot && assignLootJob(creep, loot)) {
                     cpuMeter.span("hauler.runLootJob", () => runLootJob(creep));
                     return;
@@ -1978,6 +1993,7 @@ var hauler = {
     pickLoad,
     pickChainFeedJob,
     battlefieldLootJob,
+    roomLootJob,
     runLootJob,
     optionalConsumer,
     spawnsAndExtensionsFull,

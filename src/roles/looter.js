@@ -101,10 +101,42 @@ function take(creep, pile) {
     if (resource) creep.withdraw(pile, resource);
 }
 
-// Collect in the mission room; false when it is empty (mission finished).
-function collect(creep, loot) {
+// Heap: the pile a looter is walking to (ROADMAP 0188). The decay-first
+// path search re-runs only every loot.pileRepickTicks, or at once when the
+// pile is gone, emptied or the looter changed rooms.
+const pileTargets = new Map(); // creep name -> { id, room, tick }
+
+function pickPile(creep) {
+    const ttl = config.get("loot.pileRepickTicks", 10);
+    const memo = pileTargets.get(creep.name);
+    if (memo && memo.room === creep.room.name && Game.time >= memo.tick && Game.time - memo.tick < ttl) {
+        const kept = Game.getObjectById(memo.id);
+        if (kept && kept.pos && kept.pos.roomName === creep.room.name && looting.lootResource(kept)) return kept;
+    }
+    if (pileTargets.size > 50) {
+        for (const [name, entry] of pileTargets) {
+            if (!Game.creeps[name] || Game.time - entry.tick >= ttl) pileTargets.delete(name);
+        }
+    }
     // floor first (0169): dropped resources decay, stores don't
     const pile = salvage.closestDecayFirst(creep, looting.lootablePiles(creep.room));
+    if (pile) pileTargets.set(creep.name, { id: pile.id, room: creep.room.name, tick: Game.time });
+    else pileTargets.delete(creep.name);
+    return pile;
+}
+
+// ROADMAP 0189: floor loot passed on the way out is taken first. True when acting.
+function wayPickup(creep) {
+    if (!creep.store.getFreeCapacity()) return false;
+    const pile = looting.wayPile(creep);
+    if (!pile) return false;
+    take(creep, pile);
+    return true;
+}
+
+// Collect in the mission room; false when it is empty (mission finished).
+function collect(creep, loot) {
+    const pile = pickPile(creep);
     if (!pile) {
         looting.finish(loot, "nothing left to take");
         creep.memory.unloading = creep.store.getUsedCapacity() > 0;
@@ -156,13 +188,13 @@ function runRelay(creep, loot, link) {
         }
         if (!resource) {
             relayWaits.delete(creep.name);
-            lootRelay.walk(creep, link.plan, 0);
+            if (!wayPickup(creep)) lootRelay.walk(creep, link.plan, 0);
             return;
         }
     }
     if (!resource) {
         relayWaits.delete(creep.name);
-        lootRelay.walk(creep, link.plan, link.start);
+        if (!wayPickup(creep)) lootRelay.walk(creep, link.plan, link.start);
         return;
     }
     if (link.seg === link.n - 1) {
@@ -211,7 +243,7 @@ const looter = {
             return;
         }
         if (creep.room.name !== target) {
-            travel(creep, target);
+            if (!wayPickup(creep)) travel(creep, target);
             return;
         }
         collect(creep, loot);

@@ -59,7 +59,23 @@ function deliveryDestination(creep, resource) {
 // Every pile in `room` a looter may take: dropped resources, tombstones,
 // ruins, and any non-ally, non-mine structure store - minus what a hostile
 // rampart covers (the engine refuses withdraw through it).
+// ROADMAP 0188: one scan per room per tick for all its looters, keyed on the
+// roomCache lists so a roomCache refill means a fresh scan.
+const pileScans = new Map(); // room name -> { tick, drops, structures, piles }
 function lootablePiles(room) {
+    const drops = roomCache.droppedResources(room);
+    const structures = roomCache.structures(room);
+    const scan = pileScans.get(room.name);
+    if (scan && scan.tick === Game.time && scan.drops === drops && scan.structures === structures) {
+        return scan.piles;
+    }
+    if (pileScans.size > 20) pileScans.clear();
+    const piles = scanPiles(room);
+    pileScans.set(room.name, { tick: Game.time, drops, structures, piles });
+    return piles;
+}
+
+function scanPiles(room) {
     const piles = [];
     for (const drop of roomCache.droppedResources(room)) {
         if (lootResource(drop)) piles.push(drop);
@@ -73,6 +89,30 @@ function lootablePiles(room) {
         if (lootResource(s)) piles.push(s);
     }
     return salvage.excludeProtected(piles, room);
+}
+
+// ROADMAP 0189: on the way to its mission room a looter with room to spare
+// takes floor loot it passes - drops, tombstones (a fallen looter's cargo),
+// ruins - within loot.wayPickupRange tiles. Never in a room of ours (that is
+// the haulers' salvage) nor in the mission room (collect() owns it there).
+function wayPile(creep) {
+    const range = config.get("loot.wayPickupRange", 10);
+    const room = creep.room;
+    if (!(range > 0) || room.name === creep.memory.targetRoom || (room.controller && room.controller.my)) return null;
+    const near = [];
+    for (const p of roomCache.droppedResources(room).concat(roomCache.tombstones(room), roomCache.ruins(room))) {
+        if (creep.pos.getRangeTo(p) <= range && lootResource(p)) near.push(p);
+    }
+    if (!near.length) return null;
+    const open = salvage.excludeProtected(near, room);
+    // floor first (0169), then the closest tile - no path search on the way
+    let best = null;
+    let bestKey = Infinity;
+    for (const p of open) {
+        const key = salvage.decayTier(p) * 100 + creep.pos.getRangeTo(p);
+        if (key < bestKey) { best = p; bestKey = key; }
+    }
+    return best;
 }
 
 function nextId() {
@@ -122,8 +162,20 @@ function finish(loot, reason) {
     delete Memory.lootTargets[loot.id];
 }
 
+// ROADMAP 0188: run(), checkHealth(), the relay and spawning all ask for the
+// same mission's members - one census filter per mission per tick.
+let lootersTick = -1;
+let lootersByMission = new Map();
 function looters(loot) {
-    return census.all("looter").filter((c) => matches(c, loot));
+    if (lootersTick !== Game.time) {
+        lootersTick = Game.time;
+        lootersByMission = new Map();
+    }
+    const hit = lootersByMission.get(loot);
+    if (hit) return hit;
+    const list = census.all("looter").filter((c) => matches(c, loot));
+    lootersByMission.set(loot, list);
+    return list;
 }
 
 // Observe all members before spawning or acting, independent of role order.
@@ -255,6 +307,7 @@ module.exports = {
     lootResource,
     deliveryDestination,
     lootablePiles,
+    wayPile,
     findMission,
     forCreep,
     nextLoot,

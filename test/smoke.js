@@ -443,6 +443,19 @@ const Game = {
     notify: () => {},
 };
 global.Game = Game;
+// ROADMAP 0188: rooms/remotes keeps hop counts in the heap across ticks (the real map is
+// static); tests that swap the findRoute stub get a fresh cache, as a new world would.
+{
+    let stubRoute = Game.map.findRoute;
+    Object.defineProperty(Game.map, "findRoute", {
+        enumerable: true,
+        get: () => stubRoute,
+        set: (fn) => {
+            stubRoute = fn;
+            require(path.join(PROJECT, "src/rooms/remotes")).resetRoomDistances();
+        },
+    });
+}
 
 const census = require(path.join(PROJECT, "src/utils/census"));
 
@@ -12660,6 +12673,52 @@ function mineralStore(resources, freeCap) {
     delete Memory.rooms.PickJobRoom;
 }
 
+// --- ROADMAP 0188: room hop counts live in the heap across ticks ---------
+{
+    const remotesMod = require(path.join(PROJECT, "src/rooms/remotes"));
+    const savedRoute = Game.map.findRoute;
+    let routes = 0;
+    Game.map.findRoute = (from, to) => { routes++; return [{ exit: 1, room: "Rd0188B" }, { exit: 1, room: to }]; };
+    Game.time++;
+    const d1 = remotesMod.roomDistance("Rd0188A", "Rd0188C");
+    Game.time += 50;
+    const d2 = remotesMod.roomDistance("Rd0188A", "Rd0188C");
+    Game.time += 1500;
+    const d3 = remotesMod.roomDistance("Rd0188A", "Rd0188C");
+    assert(d1 === 2 && d2 === 2 && d3 === 2 && routes === 2,
+        "0188: roomDistance reuses the route across ticks (" + routes + " findRoute calls)");
+    Game.map.findRoute = savedRoute;
+}
+
+// --- ROADMAP 0188: battlefield loot is scanned once per room, empty scans reused --
+{
+    let structureFinds = 0;
+    let tombs = [];
+    const bfStorage = { store: mineralStore({}, 100000) };
+    const bfRoom = {
+        name: "BfLoot0188", storage: bfStorage, terminal: null,
+        find: (type) => {
+            if (type === FIND_STRUCTURES) { structureFinds++; return []; }
+            if (type === FIND_TOMBSTONES) return tombs;
+            return [];
+        },
+    };
+    Game.time++;
+    const first = hauler.roomLootJob(bfRoom);
+    const again = hauler.roomLootJob(bfRoom);
+    Game.time++;
+    const later = hauler.roomLootJob(bfRoom);
+    assert(first === null && again === null && later === null && structureFinds === 1,
+        "0188: an empty battlefieldLoot scan is reused (" + structureFinds + " scans)");
+    tombs = [Object.assign({ id: "bfTomb0188", store: mineralStore({ U: 80 }, 0) },
+        { pos: new RoomPosition(10, 10, "BfLoot0188") })];
+    Game.time++;
+    const a = hauler.roomLootJob(bfRoom);
+    const b = hauler.roomLootJob(bfRoom);
+    assert(a && a.from === tombs[0] && a === b && structureFinds === 2,
+        "0188: battlefieldLoot is computed once per room (" + structureFinds + " scans)");
+}
+
 // --- battlefieldLootJob()/runLootJob(): a body's loot is one all-in-one --
 // trip. A dead creep (e.g. a killed invader) drops a tombstone that may
 // carry boosted mineral compounds alongside its energy; ROADMAP 0107 (user
@@ -13987,6 +14046,43 @@ function mineralStore(resources, freeCap) {
     assert(lt.actions.join() === "withdraw:lStorage:energy",
         "0177: then it withdraws from the enemy storage (got " + lt.actions.join() + ")");
 
+    // ROADMAP 0188: the pile pick survives ticks; an emptied pile is replaced at once
+    {
+        REG.lStorage = enemyStorage;
+        let searches = 0;
+        const runPick = () => {
+            Game.time++;
+            const l = mkLooter(lootRoomObj, {}, 500);
+            const base = l.c.pos.findClosestByPath;
+            l.c.name = "looter0188";
+            l.c.pos.findClosestByPath = (list) => { searches++; return base(list); };
+            looterMod.run(l.c);
+            return l.actions.join();
+        };
+        const picks = [runPick(), runPick(), runPick()];
+        assert(searches === 1 && picks.every((a) => a === "withdraw:lStorage:energy"),
+            "0188: a looter keeps its pile instead of re-searching (" + searches + " searches, " + picks.join(" ") + ")");
+        const fullStore = enemyStorage.store;
+        enemyStorage.store = { energy: 0, Z: 0 };
+        lootDrops = [{ id: "lDrop0188", resourceType: "Z", amount: 40, pos: pos(22) }];
+        const replaced = runPick();
+        assert(searches === 2 && replaced === "pickup:lDrop0188",
+            "0188: an emptied pile is replaced at once (" + searches + " searches, " + replaced + ")");
+        enemyStorage.store = fullStore;
+        lootDrops = [];
+        delete REG.lStorage;
+
+        // ROADMAP 0189: on the round trip out, a tombstone in a transit room comes first
+        const tomb = { id: "lTomb0189", store: { energy: 0, Z: 60 }, pos: new RoomPosition(24, 20, "LootTransit") };
+        const transit = { name: "LootTransit", find: (type) => type === FIND_TOMBSTONES ? [tomb] : [] };
+        Game.time++;
+        travelledTo = null;
+        const way = mkLooter(transit, {}, 500);
+        looterMod.run(way.c);
+        assert(way.actions.join() === "withdraw:lTomb0189:Z" && travelledTo === null,
+            "0189: a looter heading out takes a tombstone it passes (got " + way.actions.join() + ")");
+    }
+
     tower.store = { energy: 500 };
     lootHostiles = [{ id: "lootArmed", pos: pos(22), owner: { username: "Rival1" }, body: [{ type: ATTACK, hits: 100 }] }];
     Game.time++;
@@ -14381,6 +14477,10 @@ function mineralStore(resources, freeCap) {
         find: (type) => type === FIND_STRUCTURES ? [container] : [] } };
     Memory.lootTargets = { relayLoot: { id: "relayLoot", room: T, from: MOM } };
     const loot = () => Memory.lootTargets.relayLoot;
+    // ROADMAP 0189: transit rooms are visible (empty unless a test drops loot there)
+    let relayFloor = {};
+    const relayRoom = (roomName) => ({ name: roomName, controller: roomName === MOM ? { my: true } : undefined,
+        find: (type) => type === FIND_TOMBSTONES ? relayFloor[roomName] || [] : [] });
     const mkRelay = (name, index, used) => {
         const actions = [];
         const p = relayPath[index];
@@ -14389,7 +14489,7 @@ function mineralStore(resources, freeCap) {
             getFreeCapacity: () => 100 - store.getUsedCapacity(),
         }, used);
         const c = Object.assign(Object.create(Creep.prototype), {
-            name, pos: new RoomPosition(p.x, p.y, p.roomName), room: { name: p.roomName }, store,
+            name, pos: new RoomPosition(p.x, p.y, p.roomName), room: relayRoom(p.roomName), store,
             hits: 100, hitsMax: 100, ticksToLive: 1400, spawning: false,
             memory: { role: "looter", lootId: "relayLoot", targetRoom: T, home: MOM },
             transfer: (t, r) => { actions.push("transfer:" + (t.id || t.name) + ":" + r); return OK; },
@@ -14402,7 +14502,7 @@ function mineralStore(resources, freeCap) {
     const place = (r, index) => {
         const p = relayPath[index];
         r.c.pos = new RoomPosition(p.x, p.y, p.roomName);
-        r.c.room = { name: p.roomName };
+        r.c.room = relayRoom(p.roomName);
         r.actions.length = 0;
     };
     try {
@@ -14528,6 +14628,32 @@ function mineralStore(resources, freeCap) {
         assert(JSON.stringify(Object.keys(loot()).sort()) === '["from","id","room"]' &&
             !/"x"|path/.test(JSON.stringify(Memory.lootTargets)),
             "0187: no path or game object is stored in Memory");
+
+        // ROADMAP 0189: an empty looter takes a fallen looter's tombstone it passes
+        {
+            const d = mkRelay("relayD", 60, {});
+            const fallen = { id: "relayTomb0189", store: { energy: 80 }, pos: new RoomPosition(33, 22, "RelayMidA") };
+            relayFloor = { RelayMidA: [fallen] };
+            Game.time++;
+            looterMod.run(d.c);
+            const near = d.actions.join();
+            fallen.pos = new RoomPosition(10, 3, "RelayMidA"); // 26 tiles from the looter at x=36
+            place(d, 60);
+            Game.time++;
+            looterMod.run(d.c);
+            const far = d.actions.join();
+            relayFloor = { [MOM]: [Object.assign({}, fallen, { pos: new RoomPosition(20, 25, MOM) })] };
+            place(d, 140);
+            Game.time++;
+            looterMod.run(d.c);
+            const home = d.actions.join();
+            assert(near === "moveTo:RelayMidA:33" && far.indexOf("relayTomb0189") === -1 && far !== "moveTo:RelayMidA:10" &&
+                home.indexOf("moveTo:RelayMother:20") === -1,
+                "0189: an empty looter on the way takes nearby floor loot, never far off nor in its own room (" +
+                [near, far, home].join(" | ") + ")");
+            relayFloor = {};
+            delete Game.creeps.relayD;
+        }
     } finally {
         Game.creeps = saved.creeps;
         Game.rooms = saved.rooms;
