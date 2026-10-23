@@ -9268,7 +9268,27 @@ Game.rooms.W1N2 = { name: "W1N2", controller: { my: false } };
         assert(!mazeCreep.memory._routeAvoid,
             "a single ERR_NO_PATH tick doesn't touch _routeAvoid yet");
 
+        // ROADMAP 0193: a shared mark needs the room itself to confirm it - this one is a
+        // sealed pocket around the creep's tile (no exit reachable at all)
+        const openTerrain = Game.map.getRoomTerrain;
+        Game.map.getRoomTerrain = (name) => name === "WMazeRoom"
+            ? { get: (x, y) => (x === 25 && y === 25 ? 0 : TERRAIN_MASK_WALL) } : openTerrain(name);
         routing.moveToRoom(mazeCreep, "W9N9", { range: 20 }); // 2nd - confirmed dead end
+        Game.map.getRoomTerrain = openTerrain;
+
+        // ...while an open room the router merely failed in is avoided by that creep alone
+        const openCreep = {
+            pos: new RoomPosition(25, 25, "WOpenRoom0193"),
+            room: { name: "WOpenRoom0193" },
+            memory: {},
+            moveTo: () => ERR_NO_PATH,
+            move: () => OK,
+        };
+        routing.moveToRoom(openCreep, "W9N9", { range: 20 });
+        routing.moveToRoom(openCreep, "W9N9", { range: 20 });
+        assert((openCreep.memory._routeAvoid || []).indexOf("WOpenRoom0193") !== -1 &&
+            !routing.isKnownDeadEnd("WOpenRoom0193"),
+            "0193: a creep stalled in a room with open exits avoids it alone - no shared dead-end mark");
         assert(
             mazeCreep.memory._routeAvoid.length === 1 &&
                 mazeCreep.memory._routeAvoid[0] === "WMazeRoom",

@@ -10,6 +10,8 @@ module.exports = function (project, assert) {
             DeGate: { 3: "DeHub", 7: "DeBeyond" },
             DeBeyond: { 3: "DeGate", 7: "DeFar" },
             DeFar: { 3: "DeBeyond" },
+            DeEntry: { 5: "DeCul" },
+            DeCul: { 1: "DeEntry", 5: "DeOther" },
         };
         const time = 500000;
         global.Game = Object.assign({}, saved.game, {
@@ -55,6 +57,41 @@ module.exports = function (project, assert) {
             moveTo: () => OK,
         });
         routing.moveToRoom(flipper, "DeBeyond", { realRoute: false });
+        // ROADMAP 0193: a creep standing in a marked room can still walk out of it
+        Memory.rooms.DeStuck = { routeDeadEndUntil: time + 5000 };
+        const walled = (m) => m instanceof PathFinder.CostMatrix &&
+            [[0, 0], [25, 25], [49, 1]].every(([x, y]) => m.get(x, y) === 255);
+        const retreat = routing.avoidCostCallback([], { currentRoomName: "DeStuck" });
+        const hop = routing.hopCostCallback("DeStuck", "DeBeyond", {});
+        const blank = () => new PathFinder.CostMatrix();
+        assert(!walled(retreat("DeStuck", blank())) && !walled(hop("DeStuck", blank())) &&
+            walled(routing.avoidCostCallback([], { currentRoomName: "DeFar" })("DeStuck", blank())),
+            "0193: the room a creep stands in is never walled off for its own way out (a marked room still is for others)");
+        delete Memory.rooms.DeStuck;
+
+        // a real cul-de-sac: the only exit the creep can reach leads back where it came from
+        const savedTerrain = Game.map.getRoomTerrain;
+        Game.map.getRoomTerrain = (name) => name === "DeCul"
+            ? { get: (x, y) => (x === 25 && y <= 25 ? 0 : TERRAIN_MASK_WALL) } : savedTerrain(name);
+        const culCreep = Object.assign(Object.create(Creep.prototype), {
+            name: "deCul", id: "deCul", fatigue: 0, body: [{ type: MOVE }],
+            room: { name: "DeCul" }, pos: new RoomPosition(25, 25, "DeCul"),
+            store: { getUsedCapacity: () => 0 },
+            memory: { _routeStackDest: "DeOther", _routeStack: ["DeEntry", "DeCul"] },
+            moveTo: () => ERR_NO_PATH,
+        });
+        Game.map.findRoute = (from, to) => [{ exit: 5, room: to }];
+        routing.moveToRoom(culCreep, "DeOther", { realRoute: false });
+        routing.moveToRoom(culCreep, "DeOther", { realRoute: false });
+        Game.map.getRoomTerrain = savedTerrain;
+        assert(routing.isKnownDeadEnd("DeCul"),
+            "0193: a real cul-de-sac (its only reachable exit leads back) is still shared as a dead end");
+        const log = console.log;
+        console.log = () => {};
+        const cleared = global.clearRouteDeadEnds();
+        console.log = log;
+        assert(cleared.indexOf("DeCul") !== -1 && !routing.isKnownDeadEnd("DeCul"),
+            "0193: clearRouteDeadEnds() drops every shared mark at once");
         assert(!Memory.rooms.DeFar || !Memory.rooms.DeFar.routeDeadEndUntil,
             "0192: a creep flipping between two destinations across a border marks no dead end (trail " +
             JSON.stringify(flipper.memory._routeTrail) + ")");

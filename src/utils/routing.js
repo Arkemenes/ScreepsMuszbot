@@ -417,6 +417,53 @@ function bordersMine(roomName) {
     return false;
 }
 
+// ROADMAP 0193: flood-fill the room the creep stands in (it has vision there) over
+// terrain and blocking structures from the creep's tile. A dead end is a room whose
+// only reachable exits lead back to the room the creep came from; any exit toward
+// another room means the failure was the router's, not the room's.
+const OBSTACLES = typeof OBSTACLE_OBJECT_TYPES !== "undefined" ? OBSTACLE_OBJECT_TYPES
+    : ["spawn", "creep", "powerCreep", "source", "mineral", "controller", "constructedWall", "extension", "link",
+        "storage", "tower", "observer", "powerSpawn", "powerBank", "lab", "terminal", "nuker", "factory", "invaderCore"];
+const EXIT_SIDES = [[1, (x, y) => y === 0], [3, (x, y) => x === 49], [5, (x, y) => y === 49], [7, (x, y) => x === 0]];
+
+function confirmsDeadEnd(creep) {
+    const room = creep.room;
+    const exits = mapExits.exits(room.name);
+    if (!exits || !Game.map.getRoomTerrain) return false;
+    const stack = creep.memory._routeStack || [];
+    let cameFrom = null;
+    for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i] !== room.name) { cameFrom = stack[i]; break; }
+    }
+    const terrain = Game.map.getRoomTerrain(room.name);
+    const blocked = new Set();
+    const structures = typeof room.find === "function" ? roomCache.structures(room) : [];
+    for (const s of structures) {
+        const passable = s.structureType === STRUCTURE_RAMPART ? (s.my || s.isPublic)
+            : OBSTACLES.indexOf(s.structureType) === -1;
+        if (!passable) blocked.add(s.pos.x * 50 + s.pos.y);
+    }
+    const seen = new Uint8Array(2500);
+    const queue = [creep.pos.x * 50 + creep.pos.y];
+    seen[queue[0]] = 1;
+    for (let head = 0; head < queue.length; head++) {
+        const x = Math.floor(queue[head] / 50), y = queue[head] % 50;
+        for (const [dir, onSide] of EXIT_SIDES) {
+            if (onSide(x, y) && exits[dir] && exits[dir] !== cameFrom) return false;
+        }
+        for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+                const nx = x + dx, ny = y + dy, key = nx * 50 + ny;
+                if (nx < 0 || ny < 0 || nx > 49 || ny > 49 || seen[key]) continue;
+                seen[key] = 1;
+                if (terrain.get(nx, ny) & TERRAIN_MASK_WALL || blocked.has(key)) continue;
+                queue.push(key);
+            }
+        }
+    }
+    return true;
+}
+
 function markDeadEnd(roomName) {
     // ROADMAP 0078 - see retreatFrom()'s own comment: never share a room I
     // own as a confirmed dead end. architect.js plans roads to every exit
@@ -438,6 +485,15 @@ function markDeadEnd(roomName) {
         );
     }
 }
+
+// ROADMAP 0193: drop every shared dead-end mark at once - the ones made before marks
+// needed the room's own confirmation can be wrong; real dead ends get re-marked.
+global.clearRouteDeadEnds = function () {
+    const cleared = Object.keys(Memory.rooms || {}).filter((name) => Memory.rooms[name].routeDeadEndUntil);
+    for (const name of cleared) delete Memory.rooms[name].routeDeadEndUntil;
+    console.log(`[routing] cleared ${cleared.length} route dead-end mark(s)` + (cleared.length ? ": " + cleared.join(" ") : ""));
+    return cleared;
+};
 
 global.clearRouteDeadEnd = function (roomName) {
     if (!Memory.rooms[roomName] || !Memory.rooms[roomName].routeDeadEndUntil) {
@@ -657,7 +713,11 @@ function avoidCostCallback(avoid, opts) {
     avoid = avoid || [];
     const costs = bodyTravelCosts(opts.body, opts.carriedAmount) || { roadCost: 1 };
     return (roomName, matrix) => {
-        if (roomName !== opts.currentRoomName && transitSafety.isBlockedRoom(roomName)) return nativeBlockedRoomMatrix();
+        // ROADMAP 0193: the room the creep stands in is never walled off - every mark
+        // below means "do not enter", and blocking the start tile left a retreating
+        // creep with an empty path on its own border for good (live: W10N48)
+        if (roomName === opts.currentRoomName) return travelMatrix(roomName, costs.roadCost, opts, matrix);
+        if (transitSafety.isBlockedRoom(roomName)) return nativeBlockedRoomMatrix();
         if (avoid.indexOf(roomName) !== -1) return nativeBlockedRoomMatrix();
         if (opts.blockHostiles && isDangerousRoom(roomName, opts)) return nativeBlockedRoomMatrix();
         // ROADMAP 0075 - see findRoute()'s own allowRoom comment.
@@ -673,8 +733,10 @@ function hopCostCallback(currentRoomName, targetRoomName, opts) {
     opts = opts || {};
     const costs = bodyTravelCosts(opts.body, opts.carriedAmount) || { roadCost: 1 };
     return (roomName, matrix) => {
-        if (roomName !== currentRoomName && transitSafety.isBlockedRoom(roomName)) return nativeBlockedRoomMatrix();
-        if (roomName !== currentRoomName && roomName !== targetRoomName) return nativeBlockedRoomMatrix();
+        // ROADMAP 0193: never wall off the room the creep stands in (see avoidCostCallback)
+        if (roomName === currentRoomName) return travelMatrix(roomName, costs.roadCost, opts, matrix);
+        if (transitSafety.isBlockedRoom(roomName)) return nativeBlockedRoomMatrix();
+        if (roomName !== targetRoomName) return nativeBlockedRoomMatrix();
         if (opts.blockHostiles && isDangerousRoom(roomName, opts) && roomName !== targetRoomName) {
             return nativeBlockedRoomMatrix();
         }
@@ -738,7 +800,9 @@ function searchRealRoute(fromPos, toRoomName, opts) {
             maxRooms: config.get("routing.realRouteMaxRooms", 64),
             maxOps: Math.min(config.get("routing.realRouteMaxOps", 20000), opts.routeMaxOps || Infinity),
             roomCallback: (roomName) => {
-                if (roomName !== fromPos.roomName && transitSafety.isBlockedRoom(roomName)) return false;
+                // ROADMAP 0193: the search starts in this room - never block it
+                if (roomName === fromPos.roomName) return travelMatrix(roomName, costs.roadCost, opts) || undefined;
+                if (transitSafety.isBlockedRoom(roomName)) return false;
                 if (avoid.indexOf(roomName) !== -1) return false;
                 if (opts.blockHostiles && isDangerousRoom(roomName, opts)) return false;
                 // ROADMAP 0075 - see findRoute()'s own allowRoom comment.
@@ -962,12 +1026,15 @@ function retreatFrom(creep) {
         if (avoid.indexOf(creep.room.name) === -1) avoid.push(creep.room.name);
     }
 
-    // ROADMAP 0076 - see isKnownDeadEnd()'s own comment: this room is
-    // confirmed, not guessed, so share it with every other creep too.
+    // ROADMAP 0076 - see isKnownDeadEnd()'s own comment: share it with every
+    // other creep too - but ROADMAP 0193: only once the room's own terrain and
+    // structures confirm it. A stalled or flip-flopping creep is not proof
+    // (live 2026-10-23: W8N49, W6N49, W10N48 - all open rooms - were marked and
+    // cut whole corridors). This creep still avoids the room on its own.
     // markDeadEnd() has its own independent "never mine" guard (ROADMAP
     // 0078) - kept there too, not just here, so it protects any future
     // caller of markDeadEnd(), not only this one.
-    markDeadEnd(creep.room.name);
+    if (confirmsDeadEnd(creep)) markDeadEnd(creep.room.name);
 
     popStackAndRetreat(creep);
 }
@@ -1640,6 +1707,7 @@ module.exports = {
     findRoute,
     routeCostCallback,
     avoidCostCallback,
+    hopCostCallback,
     computeRealRoute,
     travelToRoom,
     moveToRoom,
