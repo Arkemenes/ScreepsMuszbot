@@ -394,8 +394,14 @@ module.exports.loop = function () {
                 // 0014: the harvester role was folded into hauler
                 if (role === "harvester") role = creep.memory.role = "hauler";
                 // below the full band the optional roles take turns: each runs one tick in
-                // `every` (staggered, so the cost is spread instead of bunched on one tick)
-                if (throttle && throttle.roles.indexOf(role) !== -1 && (throttled++ + Game.time) % throttle.every !== 0) {
+                // `every` (staggered, so the cost is spread instead of bunched on one tick).
+                // ROADMAP 0195: never on a room edge - a creep that just crossed stands on the
+                // exit tile, and a skipped tick there sends it straight back (live: a looter
+                // bounced W9N49 <-> W9N50 on the same parity forever)
+                const p = creep.pos;
+                if (throttle && throttle.roles.indexOf(role) !== -1 &&
+                    p.x !== 0 && p.y !== 0 && p.x !== 49 && p.y !== 49 &&
+                    (throttled++ + Game.time) % throttle.every !== 0) {
                     cpuTier.skip("role:" + role);
                     continue;
                 }

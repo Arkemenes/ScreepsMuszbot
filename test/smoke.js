@@ -10972,10 +10972,16 @@ Game.rooms.W1N2 = { name: "W1N2", controller: { my: false } };
             const savedCreeps = Game.creeps;
             // the loop drops Memory.creeps of creeps missing from Game.creeps - keep the fixture's
             const savedCreepMem = Object.assign({}, Memory.creeps);
-            const mk = (n, role) => ({ name: n, memory: { role }, pos: { x: 1, y: 1, roomName: "W1N1" }, room: { name: "W1N1" }, fatigue: 0 });
+            const mk = (n, role, x) => ({ name: n, memory: { role }, pos: { x: x || 1, y: 1, roomName: "W1N1" }, room: { name: "W1N1" }, fatigue: 0 });
             Game.creeps = { TB1: mk("TB1", "builder"), TB2: mk("TB2", "builder"), TH1: mk("TH1", "hauler") };
             loopAt(500); loopAt(500);
             const critSeen = Object.assign({}, seen);
+            // ROADMAP 0195: a throttled creep on a room edge (just crossed) runs every tick
+            seen.builder = 0;
+            Game.creeps = { TE1: mk("TE1", "builder", 49) };
+            loopAt(500); loopAt(500);
+            const edgeRuns = seen.builder;
+            Game.creeps = { TB1: mk("TB1", "builder"), TB2: mk("TB2", "builder"), TH1: mk("TH1", "hauler") };
             seen.builder = 0; seen.hauler = 0;
             loopAt(9900); loopAt(9900);
             Game.creeps = savedCreeps;
@@ -10983,6 +10989,8 @@ Game.rooms.W1N2 = { name: "W1N2", controller: { my: false } };
             rolesMod.builder.run = realRun; rolesMod.hauler.run = realHauler;
             assert(critSeen.builder === 2 && critSeen.hauler === 2 && seen.builder === 4 && seen.hauler === 2,
                 "cpu.throttle: builders run one tick in two below the full band, haulers every tick (" + JSON.stringify(critSeen) + " / " + JSON.stringify(seen) + ")");
+            assert(edgeRuns === 2,
+                "0195: a throttled creep standing on a room edge is never skipped, so it cannot be bounced back across (" + edgeRuns + "/2)");
         }
         const low = loopAt(1500);
         assert(ran.terminalOps && !ran.marketFlip && !ran.swingTrade && !ran.craftPlanner,
