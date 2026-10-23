@@ -13,6 +13,7 @@ const roomCache = require("../utils/roomCache");
 const remotes = require("../rooms/remotes");
 const looting = require("../rooms/looting");
 const lootRelay = require("../rooms/lootRelay");
+const handoff = require("../utils/handoff");
 
 // Heap: tick a relay giver started waiting at its handoff point.
 const relayWaits = new Map();
@@ -84,7 +85,8 @@ function unload(creep) {
         travel(creep, dest.pos.roomName);
         return true;
     }
-    if (creep.transfer(dest, resource) === ERR_NOT_IN_RANGE) {
+    if (creep.transfer(dest, resource) === ERR_NOT_IN_RANGE &&
+        handoff.offer(creep, dest) < creep.store.getUsedCapacity()) { // ROADMAP 0194
         creep.moveTo(dest, { range: 1, reusePath: 10 });
     }
     return true;

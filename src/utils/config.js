@@ -953,6 +953,13 @@ const defaults = {
         // pending target AND spare energy, without growing forever
         autoscaleMaxCount: 6,
     },
+    // ROADMAP 0194 (utils/handoff.js): energy on its way to a storage/container goes to an
+    // empty builder/upgrader/helper the carrier passes right next to
+    handoff: {
+        enabled: true,
+        // smallest load worth handing over
+        minAmount: 50,
+    },
     // ROADMAP 0191 (rooms/helping.js): a strong mother lends full-size workers to a
     // small room of mine instead of that room fielding many tiny ones
     helpers: {

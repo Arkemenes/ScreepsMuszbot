@@ -19,6 +19,7 @@ const routing = require("../utils/routing");
 const names = require("../utils/names");
 const priority = require("../utils/priority");
 const resourceTiers = require("../utils/resourceTiers");
+const handoff = require("../utils/handoff");
 
 function pickLoad(creep, targetRoomName) {
     const container = creep.pos.findClosestByRange(FIND_STRUCTURES, {
@@ -144,7 +145,8 @@ var remoteHauler = {
         }
         const target = pickDeliver(creep);
         if (!target) return;
-        if (creep.transfer(target, RESOURCE_ENERGY) === ERR_NOT_IN_RANGE) {
+        if (creep.transfer(target, RESOURCE_ENERGY) === ERR_NOT_IN_RANGE &&
+            handoff.offer(creep, target) < creep.store.getUsedCapacity()) { // ROADMAP 0194
             creep.moveTo(target, { range: 1, reusePath: 10 });
         }
     },

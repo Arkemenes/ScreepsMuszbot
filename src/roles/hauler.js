@@ -22,6 +22,7 @@ const terminalOps = require("../utils/terminalOps");
 const stockPolicy = require("../utils/resourcePolicy");
 const cpuTier = require("../utils/cpuTier");
 const noStorageEconomy = require("../rooms/noStorageEconomy");
+const handoff = require("../utils/handoff");
 
 // Per-tick, per-room cache for the filtered structure lists below - every
 // hauler in a room was independently re-running the same filter over
@@ -1964,7 +1965,8 @@ var hauler = {
             const amount = transientStock.isTransient(target)
                 ? Math.max(1, Math.min(creep.store.getUsedCapacity(RESOURCE_ENERGY), transientStock.energyNeed(target)))
                 : undefined;
-            if (creep.transfer(target, RESOURCE_ENERGY, amount) === ERR_NOT_IN_RANGE) {
+            if (creep.transfer(target, RESOURCE_ENERGY, amount) === ERR_NOT_IN_RANGE &&
+                handoff.offer(creep, target) < creep.store.getUsedCapacity()) { // ROADMAP 0194
                 creep.moveTo(target, { range: 1 });
             }
         });
