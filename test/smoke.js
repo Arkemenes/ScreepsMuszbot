@@ -972,7 +972,7 @@ assert(planStore.getPlan("Wmig") === null,
     assert(drawn === 3 && imported.length === 1, "ARK-116: a new plan object is drawn afresh even off the redraw grid");
     delete Game.rooms.Wvis;
 
-    // ROADMAP 0190: preview frequency by bucket band - critical off, low 1/5, normal 1/3, full every tick
+    // ROADMAP 0190: preview frequency by bucket band - critical off, low 1/3, normal and full every tick
     const tier = require(path.join(PROJECT, "src/utils/cpuTier"));
     const savedBucket = Game.cpu.bucket, savedTime = Game.time;
     const shown = {};
@@ -986,7 +986,7 @@ assert(planStore.getPlan("Wmig") === null,
         }
     }
     Game.cpu.bucket = savedBucket; Game.time = savedTime; tier.reset();
-    assert(shown.critical === 0 && shown.low === 3 && shown.normal === 5 && shown.full === 15,
+    assert(shown.critical === 0 && shown.low === 5 && shown.normal === 15 && shown.full === 15,
         "0190: the plan preview shows by bucket band (" + JSON.stringify(shown) + ")");
 }
 

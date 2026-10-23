@@ -1507,7 +1507,8 @@ global.destroyUnplannedRoads = destroyUnplannedRoads;
 let planVisualCache = {};
 // ROADMAP 0190: planner.visualizeEveryByBand[band] = N shows the preview one tick in N
 // (on the Game.time grid, all rooms together); 0 = off. A room visual lasts one tick,
-// so N > 1 blinks - it trades a steady overlay for CPU while the bucket is low.
+// so N > 1 blinks - it trades a steady overlay for CPU while the bucket is low
+// (user default 2026-10-23: only the low band blinks).
 function previewDue() {
     const every = Math.floor(Number(config.get("planner.visualizeEveryByBand." + cpuTier.band(), 1)));
     return every >= 1 && Game.time % every === 0;

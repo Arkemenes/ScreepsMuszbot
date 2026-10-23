@@ -685,7 +685,7 @@ const defaults = {
         // plan preview: shown from a heap replay, redrawn on change or every N ticks
         visualizeRedrawInterval: 50,
         // ROADMAP 0190: show the preview one tick in N per CPU bucket band (0 = off)
-        visualizeEveryByBand: { critical: 0, low: 5, normal: 3, full: 1 },
+        visualizeEveryByBand: { critical: 0, low: 3, normal: 1, full: 1 },
     },
     traffic: {
         roadThreshold: 50,
