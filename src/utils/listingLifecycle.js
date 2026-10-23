@@ -24,9 +24,20 @@ function enroll(op, order, now) {
     }
     return state;
 }
+// ROADMAP 0196: a finished operation whose listing is confirmed gone has nothing left
+// to watch. Without this, the cleanup that drops its marketOrderId made the next
+// observe() read it as an unconfirmed create, and that halt kept it in Memory forever.
+const FINAL_STATES = ["completed", "failed", "cancelled", "forfeited"];
+function settled(op, state, order) {
+    return !order && state.cancelConfirmed && FINAL_STATES.indexOf(op.state) >= 0;
+}
 function observe(op, order, tick, now, timeout) {
     const state = enroll(op, order, now);
     state.lastReconciledTick = tick;
+    if (settled(op, state, order)) {
+        if (state.halted === "unconfirmed-create") delete state.halted; // heals the old false halt
+        return;
+    }
     if (state.halted) return;
     if (state.owner !== ownerKey(op.owner) || state.orderId && op.marketOrderId !== state.orderId && !state.cancelConfirmed ||
         order && (order.resourceType !== state.resource || order.type !== state.type || order.roomName !== state.room)) {

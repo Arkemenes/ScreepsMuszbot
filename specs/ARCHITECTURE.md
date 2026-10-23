@@ -94,6 +94,9 @@ owners em migração, intents/listings, jobs via census e pais transitivos de
 recibos. Totais contábeis/eventos recentes/seenIncoming permanecem intactos;
 lotTargets órfãos acompanham a liberação do proprietário. terminalOperations
 mostra ativas; {includeFinalized:true} inclui finais ainda retidas.
+listingLifecycle.observe ignora operação final com cancelamento confirmado e sem
+ordem viva (ROADMAP 0196): antes a limpeza do marketOrderId virava halted
+"unconfirmed-create" e o prune a retinha para sempre.
 
 craftLedger.sync (0142) compara os valores atuais dos registros econômicos e
 aplica somente deltas de quantidade/custo. Consultas repetidas não reescrevem
