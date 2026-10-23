@@ -1713,7 +1713,9 @@ function loadEnergyNow(creep, src) {
     let borrowed = 0;
     if (src.act === "withdraw" && (target === creep.room.storage || target === creep.room.terminal) &&
         Object.values(Memory.craft && Memory.craft.active || {}).some((c) => c.room === creep.room.name && c.inventory)) {
-        const free = stockPolicy.consumerAvailable(creep.room, target, RESOURCE_ENERGY, src.craftOwner);
+        // ROADMAP 0200: spanned to tell the craft stock check apart from the walk
+        const free = cpuMeter.span("hauler.loadEnergy.craftGate",
+            () => stockPolicy.consumerAvailable(creep.room, target, RESOURCE_ENERGY, src.craftOwner));
         const request = Math.min(target.store.energy || 0, creep.store.getFreeCapacity(RESOURCE_ENERGY), src.amount === undefined ? Infinity : src.amount);
         const essential = !src.craftOwner && essentialConsumer(creep);
         const quantity = essential ? request : Math.min(request, free);
@@ -1738,7 +1740,7 @@ function loadEnergyNow(creep, src) {
     }
     if (status === OK && boostEnergyAmount)
         boostLogistics.energyWithdrawn(creep, target, boostEnergyAmount, !!src.craftOwner || borrowed > 0);
-    if (status === ERR_NOT_IN_RANGE) creep.moveTo(target, { range: 1 });
+    if (status === ERR_NOT_IN_RANGE) cpuMeter.span("hauler.loadEnergy.move", () => creep.moveTo(target, { range: 1 }));
     return true;
 }
 

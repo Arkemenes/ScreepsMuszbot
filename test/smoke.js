@@ -19213,3 +19213,4 @@ require("./handoffCases")(PROJECT, assert);
 require("./listingSettledCases")(PROJECT, assert);
 require("./roomMemoryCompactCases")(PROJECT, assert);
 require("./structureActiveCases")(PROJECT, assert);
+require("./towerBandCases")(PROJECT, assert);

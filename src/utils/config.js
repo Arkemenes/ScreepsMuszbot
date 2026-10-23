@@ -1090,6 +1090,9 @@ const defaults = {
         throttle: { roles: ["builder", "upgrader", "looter"], every: 2, maxBand: "normal" },
         // critical band: no hauler.minCountWithMineral floor (mineral hauling waits)
         dropMineralHaulerInCritical: true,
+        // ROADMAP 0200: up to this band towers repair only critical-tier damage (each repair is a
+        // 0.2 CPU intent, ~6.5/tick live); the builders take the rest. null turns it off.
+        towerCriticalOnlyMaxBand: "low",
     },
     // ROADMAP 0185 (rooms/noStorageEconomy.js): a room with no storage and no link network
     // sizes its haulers by measured pressure and turns a lasting surplus into upgraders

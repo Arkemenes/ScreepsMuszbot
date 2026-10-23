@@ -2,6 +2,8 @@ const { getHostiles, isHostile, bodyInfo } = require("../utils/hostiles");
 const damaged = require("../utils/damagedStructures");
 const rampartRepair = require("../utils/rampartRepair");
 const energyLedger = require("../utils/energyLedger");
+const config = require("../utils/config");
+const cpuTier = require("../utils/cpuTier");
 let cacheTick;
 let hostileTargets = {};
 let repairLists = {};
@@ -171,6 +173,14 @@ function computeRepairCandidates(room) {
 // towers in the same room - so a candidate that one tower can't yet
 // afford might still be skippable in favor of one it can, rather than
 // blocking on the single most-urgent target across the board.
+// ROADMAP 0200: with the bucket low, a tower repair is CPU the bucket needs more than
+// the structure does - only critical-tier damage is the towers' then.
+function criticalOnly() {
+    const maxBand = config.get("cpu.towerCriticalOnlyMaxBand", "low");
+    if (!maxBand) return false;
+    return cpuTier.level() <= cpuTier.BANDS.indexOf(maxBand);
+}
+
 function findRepairTarget(tower) {
     resetCache();
     const candidates = computeRepairCandidates(tower.room);
@@ -189,7 +199,7 @@ function findRepairTarget(tower) {
     // sorted by tier: once this tower is below the non-critical energy floor, nothing
     // after the critical entries can pass towerMayRepair - stop there instead of
     // walking (and tier()-ing) every damaged structure of the room, per tower, per tick
-    const nonCritical = rampartRepair.towerMayRepairNonCritical(tower);
+    const nonCritical = rampartRepair.towerMayRepairNonCritical(tower) && !criticalOnly();
     const harden = rampartRepair.towerMayHarden();
     let target = null;
     for (let i = 0; i < candidates.length; i++) {
@@ -208,7 +218,8 @@ function findRepairTarget(tower) {
     // urgent target overall, but only if THIS tower can actually afford
     // it; never fall back to something less urgent it happens to be able
     // to pay for instead.
-    if (!target && rampartRepair.towerMayRepair(candidates[0], tower)) {
+    if (!target && (nonCritical || rampartRepair.tier(candidates[0]) === "critical") &&
+        rampartRepair.towerMayRepair(candidates[0], tower)) {
         target = candidates[0];
     }
 
