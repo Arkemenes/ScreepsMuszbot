@@ -6906,6 +6906,58 @@ Game.rooms.W1N2 = { name: "W1N2", controller: { my: false } };
         REG.f1.pos = new RoomPosition(21, 20, "SquadRoom");
         REG.lead.move = noop;
 
+        // ROADMAP 0198: slots go to the nearest follower and stay put - with the
+        // roster order, f1/f3 standing on each other's slots swapped every tick
+        Memory.squads.sq4 = {
+            mission: "combat", room: "SquadRoom", from: "W1N1",
+            target: { room: "SquadRoom" }, members: ["lead", "f1", "f2", "f3"], leader: "lead",
+            shape: "block", state: "advancing",
+        };
+        REG.lead.pos = new RoomPosition(20, 20, "SquadRoom");
+        REG.f1.pos = new RoomPosition(21, 21, "SquadRoom"); // roster slot of f3
+        REG.f2.pos = new RoomPosition(20, 21, "SquadRoom");
+        REG.f3.pos = new RoomPosition(21, 20, "SquadRoom"); // roster slot of f1
+        const sqMoves = {};
+        ["lead", "f1", "f2", "f3"].forEach((id) => {
+            REG[id].move = (d) => { sqMoves[id] = "move:" + d; return OK; };
+            REG[id].moveTo = (t) => { sqMoves[id] = "moveTo:" + t.x + "," + t.y; return OK; };
+        });
+        Game.time++;
+        ["f1", "lead", "f3", "f2"].forEach((id) => squadMod.advance(REG[id], "sq4"));
+        const sqDirs = Object.values(sqMoves);
+        assert(squadMod.formed(Memory.squads.sq4, "block") && sqDirs.length === 4 &&
+            sqDirs.every((m) => m === sqDirs[0] && m.indexOf("move:") === 0),
+            "0198: followers keep the slot they stand on, so the formed squad steps in lockstep instead of swapping (" +
+            JSON.stringify(sqMoves) + ")");
+        const keptOrder = Memory.squads.sq4.slotOrder.join();
+        Game.time++;
+        squadMod.advance(REG.lead, "sq4");
+        assert(Memory.squads.sq4.slotOrder.join() === keptOrder,
+            "0198: the slot assignment is kept while the shape stays the same");
+
+        // a straggler one tile off on a step tick heads for the slot around the
+        // leader's NEXT tile, with a plain move
+        Memory.squads.sq4.formWait = 5; // squad.formTimeoutTicks default: this tick steps anyway
+        REG.f2.pos = new RoomPosition(19, 22, "SquadRoom");
+        Object.keys(sqMoves).forEach((k) => delete sqMoves[k]);
+        Game.time++;
+        squadMod.advance(REG.lead, "sq4");
+        const step = Memory.squads.sq4.go && Memory.squads.sq4.dir;
+        squadMod.advance(REG.f2, "sq4");
+        const f2Slot = squadMod.slotsFor(Memory.squads.sq4, Memory.squads.sq4.shape).f2;
+        const v = { 1: [0, -1], 2: [1, -1], 3: [1, 0], 4: [1, 1], 5: [0, 1], 6: [-1, 1], 7: [-1, 0], 8: [-1, -1] }[step] || [0, 0];
+        const wantF2 = new RoomPosition(20 + v[0] + f2Slot.dx, 20 + v[1] + f2Slot.dy, "SquadRoom");
+        const expectF2 = REG.f2.pos.getRangeTo(wantF2) === 1
+            ? "move:" + REG.f2.pos.getDirectionTo(wantF2) : "moveTo:" + wantF2.x + "," + wantF2.y;
+        assert(step && sqMoves.f2 === expectF2,
+            "0198: a straggler on a step tick heads for its slot around the leader's next tile (" +
+            JSON.stringify({ step, got: sqMoves.f2, expectF2 }) + ")");
+        ["lead", "f1", "f2", "f3"].forEach((id) => { REG[id].move = noop; REG[id].moveTo = noop; });
+        REG.lead.pos = new RoomPosition(20, 20, "SquadRoom");
+        REG.f1.pos = new RoomPosition(21, 20, "SquadRoom");
+        REG.f2.pos = new RoomPosition(20, 21, "SquadRoom");
+        REG.f3.pos = new RoomPosition(21, 21, "SquadRoom");
+
         // --- advance(): retreats when hp is low AND a safe exit exists ----
         Memory.squads.sq5 = {
             mission: "combat", room: "SquadRoom", from: "W1N1",

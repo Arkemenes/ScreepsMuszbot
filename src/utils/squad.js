@@ -86,14 +86,22 @@ function tileWalkable(room, x, y) {
     return combat.blockingMatrix(room).get(x, y) < 255;
 }
 
+// Followers in slot order: the stable assignment from assignSlots() while it
+// still names exactly the living followers, else the roster order.
+function followerOrder(squad) {
+    const followers = squad.members.filter((id) => id !== squad.leader);
+    const kept = squad.slotOrder;
+    if (Array.isArray(kept) && kept.length === followers.length && followers.every((id) => kept.indexOf(id) !== -1)) {
+        return kept;
+    }
+    return followers;
+}
+
 // Member id -> {dx, dy} for the given shape, leader always at {0,0}.
-// Followers get the remaining shape slots in their fixed roster order (not
-// tied to any particular creep identity, so a leader promotion doesn't
-// need to reshuffle anyone else's slot).
+// Followers take the remaining shape slots in followerOrder().
 function slotsFor(squad, shape, dir) {
     const offsets = shapeOffsets(shape, dir === undefined ? squad.dir : dir);
-    const followers = squad.members.filter((id) => id !== squad.leader);
-    const order = [squad.leader].concat(followers);
+    const order = [squad.leader].concat(followerOrder(squad));
     const map = {};
     order.forEach((id, i) => {
         map[id] = offsets[i] || offsets[offsets.length - 1];
@@ -216,6 +224,42 @@ function bumpStuck(squad, leader, dir) {
     });
 }
 
+function permutations(list) {
+    if (list.length <= 1) return [list.slice()];
+    const out = [];
+    list.forEach((item, i) => {
+        const rest = list.slice(0, i).concat(list.slice(i + 1));
+        for (const p of permutations(rest)) out.push([item].concat(p));
+    });
+    return out;
+}
+
+// ROADMAP 0198: who takes which slot is decided by distance, once per shape
+// (and per direction for a column), and then kept. With a fixed roster order a
+// turn or a block<->column switch sent followers across each other's slots, and
+// they swapped places tick after tick (live 2026-10-23). At most 3 followers:
+// 6 permutations, cheapest total distance wins; ties keep the previous order.
+function assignSlots(squad, leader, shape) {
+    const followers = squad.members.filter((id) => id !== squad.leader);
+    const key = shape + ":" + (shape === "column" ? squad.dir : "") + ":" + squad.leader + ":" + followers.slice().sort().join(",");
+    if (squad.slotKey === key) return;
+    squad.slotKey = key;
+    const offsets = shapeOffsets(shape, squad.dir).slice(1);
+    const cost = (order) => order.reduce((sum, id, i) => {
+        const c = Game.getObjectById(id);
+        const off = offsets[i] || offsets[offsets.length - 1];
+        if (!c || !off) return sum;
+        if (c.pos.roomName !== leader.pos.roomName) return sum + 100;
+        return sum + Math.max(Math.abs(c.pos.x - leader.pos.x - off.dx), Math.abs(c.pos.y - leader.pos.y - off.dy));
+    }, 0);
+    let best = followerOrder(squad), bestCost = cost(best);
+    for (const order of permutations(followers)) {
+        const value = cost(order);
+        if (value < bestCost) { best = order; bestCost = value; }
+    }
+    squad.slotOrder = best;
+}
+
 // The one expensive computation (PathFinder) per squad per tick, computed
 // once by whichever member happens to run first (gated by Game.time, not
 // by "only the leader may compute") and cached in Memory for the other
@@ -245,6 +289,7 @@ function ensureDecision(squad) {
     squad.shape = shape;
     squad.dir = dir;
     squad.stuckTicks = 0;
+    assignSlots(squad, leader, shape);
 
     // ROADMAP 0178: the leader only steps once every member is on its slot -
     // otherwise everyone moves at the same speed and a straggler never
@@ -415,17 +460,23 @@ function advance(creep, squadId) {
     const shape = squad.shape || "block";
     const isLeader = creep.id === squad.leader;
     const offset = isLeader ? { dx: 0, dy: 0 } : slotsFor(squad, shape)[creep.id];
-    const wantX = leader.pos.x + offset.dx;
-    const wantY = leader.pos.y + offset.dy;
-
-    if (creep.pos.x !== wantX || creep.pos.y !== wantY || creep.pos.roomName !== leader.pos.roomName) {
-        creep.moveTo(new RoomPosition(wantX, wantY, leader.pos.roomName), { range: 0, reusePath: 3 });
+    const stepping = squad.dirTick === Game.time && squad.dir && squad.go;
+    const onSlot = creep.pos.roomName === leader.pos.roomName &&
+        creep.pos.x === leader.pos.x + offset.dx && creep.pos.y === leader.pos.y + offset.dy;
+    if (isLeader || onSlot) {
+        if (stepping) creep.move(squad.dir);
         return;
     }
-
-    if (squad.dirTick === Game.time && squad.dir && squad.go) {
-        creep.move(squad.dir);
-    }
+    // ROADMAP 0198: a straggler heads for its slot around where the leader is
+    // going to be, not where it was - otherwise it always lands one step behind
+    const v = stepping ? DIR_VECTORS[squad.dir] : { dx: 0, dy: 0 };
+    const want = new RoomPosition(leader.pos.x + v.dx + offset.dx, leader.pos.y + v.dy + offset.dy, leader.pos.roomName);
+    const range = creep.pos.getRangeTo(want);
+    if (range === 0) return;
+    // one tile away: a plain move - moveTo would path around a squad mate
+    // standing there (it is moving out this very tick), the long way round
+    if (range === 1) creep.move(creep.pos.getDirectionTo(want));
+    else creep.moveTo(want, { range: 0, reusePath: 3 });
 }
 
 // ROADMAP 0178: a squad medic's heal for this tick. The squad member that
