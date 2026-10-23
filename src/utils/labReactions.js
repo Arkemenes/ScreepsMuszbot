@@ -3,6 +3,7 @@ const config = require("./config");
 const census = require("./census");
 const labReservations = require("./labReservations");
 const reactionAmount = require("./labReactionAmount");
+const structureActive = require("./structureActive");
 // ROADMAP 0115: the lab reactions running in a room. A craft chain may run several at
 // once (independent steps of the reaction tree, in labs of their own): those are
 // Memory.rooms[r].labReactions, a list. A manual setLabReaction() (rooms/refining.js) and
@@ -38,7 +39,7 @@ function execute(structure) {
     if (!a || !b || a.id === b.id || structure.id === a.id || structure.id === b.id) return;
     // A reaction may predate a boost reservation or an RCL change; check every participant live.
     if (labReservations.blocked(roomName, structure.id) || labReservations.blocked(roomName, a.id) || labReservations.blocked(roomName, b.id) ||
-        structure.isActive && !structure.isActive() || a.isActive && !a.isActive() || b.isActive && !b.isActive()) return;
+        !structureActive.isActive(structure) || !structureActive.isActive(a) || !structureActive.isActive(b)) return;
     if (!ledgers[roomName]) {
         const available = {}, used = {}, outputs = new Set(), groups = {};
         // Capture every source before the first intent: production this tick

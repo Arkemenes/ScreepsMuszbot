@@ -92,7 +92,7 @@ function counters(roomName) {
 function classify(roomName, lab, reaction) {
     if (ranTick === Game.time && ran.has(lab.id)) return "reacting";
     if (lab.cooldown > 0) return "cooldown";
-    if (lab.isActive && !lab.isActive()) return "unavailable";
+    if (!require("./structureActive").isActive(lab)) return "unavailable";
     if (labReservations.blocked(roomName, lab.id)) return "reservation";
     if (lab.mineralType && lab.mineralType !== reaction.product) return "switch";
     const quantity = reactionAmount.amount(reactionAmount.snapshot(lab)) || 5;

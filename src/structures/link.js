@@ -1,6 +1,7 @@
 const config = require("../utils/config");
 const resourceTiers = require("../utils/resourceTiers");
 const roomCache = require("../utils/roomCache");
+const structureActive = require("../utils/structureActive");
 
 // Multiple collector links in the same room run independently within the
 // same tick and each sees the same (not-yet-applied) free capacity on a
@@ -89,7 +90,7 @@ var link = {
             link.isCollector() &&
             link.store["energy"] >= 50 &&
             link.cooldown === 0 &&
-            link.isActive()
+            structureActive.isActive(link)
         ) {
             // ROADMAP: don't burn the collector's cooldown topping off a
             // non-collector link that's already nearly full - only consider

@@ -19212,3 +19212,4 @@ require("./deadEndBorderCases")(PROJECT, assert);
 require("./handoffCases")(PROJECT, assert);
 require("./listingSettledCases")(PROJECT, assert);
 require("./roomMemoryCompactCases")(PROJECT, assert);
+require("./structureActiveCases")(PROJECT, assert);
