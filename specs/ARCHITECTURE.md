@@ -812,7 +812,7 @@ Medição e validação (tudo no heap, nada por tick em Memory):
 Memory e dados derivados (0146): `utils/mapExits.js` (`exits`/`known` sobre `Game.map.describeExits`, no heap; `known` preserva a semântica
 "só salas já vistas"), `utils/memoryCleanup.js` (uma passada por global, 5 ticks após o boot: remove matrizes órfãs, `exits`, `builds` e os
 padrões 0/false de intel; **é uma migração: remover quando um deploy confirmar `removed = 0`**; também restaura uma configuração que o `abTest` removido tenha deixado em `Memory.abTest`). Intel só grava `enemies`/`enemyStructures`/
-`numberOfTowers`/`hasInvaderCore` quando não são o padrão.
+`numberOfTowers`/`hasInvaderCore` quando não são o padrão. ROADMAP 0197: também não grava `my: false` nem `controllerLevel: 0`, e a cadência do scan de estruturas hostis (antes `enemyScanTick`) fica na heap; o memoryCleanup apaga os valores antigos.
 
 Buscas repetidas (0152, defaults ligados): `hauler` ocioso busca ao ficar ocioso e depois a cada `hauler.idleRecheckTicks` (5) ticks;
 `builder` vazio sem pile idem (`builder.idleRecheckTicks`); `hauler.pickDeliver` mantém o alvo até `hauler.deliverRepickTicks` (5) enquanto

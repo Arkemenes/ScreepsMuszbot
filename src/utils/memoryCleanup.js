@@ -9,6 +9,9 @@
 //   enemies / enemyStructures / numberOfTowers / hasInvaderCore
 //                               stored only when non-default: every reader treats a
 //                               missing field as 0/false (audit in spec 0146)
+//   enemyScanTick               heap cadence in rooms/intel.js (ROADMAP 0197)
+//   my false / controllerLevel 0
+//                               not stored any more: readers use truthiness / `|| 0` (spec 0197)
 let done = false;
 const bootDelay = 5; // stay clear of the cold-start tick
 
@@ -45,6 +48,9 @@ function run() {
         if (mem.enemyStructures === 0) { delete mem.enemyStructures; removed++; }
         if (mem.numberOfTowers === 0) { delete mem.numberOfTowers; removed++; }
         if (mem.hasInvaderCore === false) { delete mem.hasInvaderCore; removed++; }
+        if (mem.enemyScanTick !== undefined) { delete mem.enemyScanTick; removed++; }
+        if (mem.my === false) { delete mem.my; removed++; }
+        if (mem.controllerLevel === 0) { delete mem.controllerLevel; removed++; }
     });
     // one line per global: `removed 0` after a deploy means this module (and its migration) can be retired
     console.log("[memoryCleanup] removed " + removed + " legacy field(s)");

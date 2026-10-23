@@ -12,6 +12,7 @@ const STALE_COUNTERS = [
     "numberOfContainers",
 ];
 const purgedRooms = {};
+const enemyScanTicks = new Map(); // room name -> tick of the last hostile-structure scan
 
 function getIntel(room) {
     if (!Memory.rooms) {
@@ -52,7 +53,8 @@ function getIntel(room) {
     cpuMeter.span("intel.controller", () => {
         const controller = room.controller;
         mem.reservation = controller ? controller.reservation : undefined;
-        mem.my = controller ? controller.my : undefined;
+        // ROADMAP 0197: false/0 are not stored (~460 rooms); every reader treats missing as false/0
+        mem.my = controller && controller.my || undefined;
         mem.owner =
             controller && controller.owner
                 ? controller.owner.username
@@ -60,7 +62,7 @@ function getIntel(room) {
         // RCL of ANY scouted/observed room, not just our own (needs.js already
         // has its own copy for owned rooms) - rooms/raiding.js (ROADMAP 0032
         // O4) needs this to judge how dangerous a foreign room could be.
-        mem.controllerLevel = controller ? controller.level : undefined;
+        mem.controllerLevel = controller && controller.level || undefined;
     });
 
     cpuMeter.span("intel.transitSafety", () => transitSafety.observeRoom(room));
@@ -77,13 +79,16 @@ function getIntel(room) {
     // appear), so the filtered find runs every 10 ticks, not every tick -
     // it was ~0.6 CPU/tick across the owned rooms (profile 2026-10-02). Rooms
     // with enemies present are rescanned every tick.
+    // ROADMAP 0197: the scan cadence lives on the heap (it was ~11 KB of Memory serialised
+    // every tick); a global reset only rescans each room once.
+    const scannedAt = enemyScanTicks.get(room.name);
     if (
-        mem.enemyScanTick === undefined ||
+        scannedAt === undefined ||
         mem.enemies > 0 ||
-        Game.time - mem.enemyScanTick >= 10 ||
-        Game.time < mem.enemyScanTick
+        Game.time - scannedAt >= 10 ||
+        Game.time < scannedAt
     ) {
-        mem.enemyScanTick = Game.time;
+        enemyScanTicks.set(room.name, Game.time);
         cpuMeter.span("intel.enemyScan", () => {
             const enemyStructures = room.find(FIND_HOSTILE_STRUCTURES, {
                 filter: (s) => s.structureType != STRUCTURE_POWER_BANK,
