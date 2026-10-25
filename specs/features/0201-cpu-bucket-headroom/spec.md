@@ -3,7 +3,7 @@
 - **Status:** done (local)
 - **Owner:** usuário + agente
 - **Created:** 2026-10-24
-- **Linear:** ARK-272 (A: ARK-273, B: ARK-274, C: ARK-275, D: ARK-276)
+- **Linear:** ARK-272 (A: ARK-273, B: ARK-274, C: ARK-275, D: ARK-285)
 
 ## Problem
 
