@@ -481,6 +481,18 @@ function spawnExtFull(room) {
     return typeof room.energyAvailable === "number" && room.energyAvailable >= room.energyCapacityAvailable;
 }
 
+// Energy the room's essential consumers (hungry spawn/extension, critical tower) still
+// take once the haulers already carrying - or heading to storage for - a load are
+// subtracted. Without this a hauler pulled a full load out of storage for consumers
+// that were already covered, found nothing to deliver to and put it straight back
+// (rank 4 of pickDeliver): withdraw/deposit on storage every few ticks.
+function essentialUncovered(creep, storage) {
+    let need = 0;
+    const targets = spawnExtNeedingEnergy(creep.room).concat(criticalTowers(creep.room));
+    for (let i = 0; i < targets.length; i++) need += reservations.availableDeliver(creep, targets[i]);
+    return need - reservations.claimedLoad(creep, storage.id) > 0;
+}
+
 function pickLoad(creep) {
     const room = creep.room;
     const last = loadPicks[creep.name];
@@ -633,7 +645,8 @@ function pickLoadNow(creep) {
         );
         if (urgentLink) return { id: urgentLink.id, act: "withdraw" };
 
-        if (creep.room.storage && creep.room.storage.store[RESOURCE_ENERGY] > 0) {
+        if (creep.room.storage && creep.room.storage.store[RESOURCE_ENERGY] > 0 &&
+            essentialUncovered(creep, creep.room.storage)) {
             return { id: creep.room.storage.id, act: "withdraw" };
         }
     }
@@ -678,12 +691,16 @@ function pickLoadNow(creep) {
         // loading there don't cover it - otherwise every idle hauler withdrew a full
         // load for the same small need and all but one put it straight back
         const optionalUncovered = () => {
+            // pickDeliver pauses optional consumers in a critical economy - loading for
+            // one anyway would only carry the energy back to storage
+            if (resourceTiers.getEconomySnapshot(creep.room).state === "critical") return false;
             const optional = resourceTiers.aboveReserve(creep.room) && satisfactoryConsumer(creep);
             return !!optional && reservations.availableDeliver(creep, optional) -
                 reservations.claimedLoad(creep, creep.room.storage.id) >= 50;
         };
         if (
-            cpuMeter.span("hauler.pickLoad.storageEssentialCheck", () => hasEssentialConsumer(creep.room)) ||
+            cpuMeter.span("hauler.pickLoad.storageEssentialCheck", () => hasEssentialConsumer(creep.room) &&
+                essentialUncovered(creep, creep.room.storage)) ||
             optionalUncovered()
         ) {
             return { id: creep.room.storage.id, act: "withdraw" };

@@ -1102,7 +1102,10 @@ const defaults = {
         // economy-critical ones (miner, hauler, defenders, bootstrap) always run. 2026-10-22:
         // with 57 creeps the empire costs ~20 CPU against a 20 limit, so the bucket never refilled.
         // { roles: [] } or every: 1 turns it off.
-        throttle: { roles: ["builder", "upgrader", "looter"], every: 2, maxBand: "normal" },
+        // Not the looter (2026-10-25): its work is walking, one move intent per tile whether it
+        // runs every tick or not - skipping ticks saved nothing and halved its speed, which also
+        // broke tripTooLong/mustHeadHome (they budget ~1 tile/tick of life).
+        throttle: { roles: ["builder", "upgrader"], every: 2, maxBand: "normal" },
         // critical band: no hauler.minCountWithMineral floor (mineral hauling waits)
         dropMineralHaulerInCritical: true,
         // ROADMAP 0200: up to this band towers repair only critical-tier damage (each repair is a

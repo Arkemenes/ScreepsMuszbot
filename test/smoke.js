@@ -11140,15 +11140,16 @@ Game.rooms.W1N2 = { name: "W1N2", controller: { my: false } };
         // cpu.throttle (ARK-235): below the full band a throttled role runs one tick in two
         {
             const rolesMod = require(path.join(PROJECT, "src/roles"));
-            const realRun = rolesMod.builder.run, realHauler = rolesMod.hauler.run;
-            const seen = { builder: 0, hauler: 0 };
+            const realRun = rolesMod.builder.run, realHauler = rolesMod.hauler.run, realLooter = rolesMod.looter.run;
+            const seen = { builder: 0, hauler: 0, looter: 0 };
             rolesMod.builder.run = () => { seen.builder++; };
             rolesMod.hauler.run = () => { seen.hauler++; };
+            rolesMod.looter.run = () => { seen.looter++; };
             const savedCreeps = Game.creeps;
             // the loop drops Memory.creeps of creeps missing from Game.creeps - keep the fixture's
             const savedCreepMem = Object.assign({}, Memory.creeps);
             const mk = (n, role, x) => ({ name: n, memory: { role }, pos: { x: x || 1, y: 1, roomName: "W1N1" }, room: { name: "W1N1" }, fatigue: 0 });
-            Game.creeps = { TB1: mk("TB1", "builder"), TB2: mk("TB2", "builder"), TH1: mk("TH1", "hauler") };
+            Game.creeps = { TB1: mk("TB1", "builder"), TB2: mk("TB2", "builder"), TH1: mk("TH1", "hauler"), TL1: mk("TL1", "looter") };
             loopAt(500); loopAt(500);
             const critSeen = Object.assign({}, seen);
             // ROADMAP 0195: a throttled creep on a room edge (just crossed) runs every tick
@@ -11161,7 +11162,9 @@ Game.rooms.W1N2 = { name: "W1N2", controller: { my: false } };
             loopAt(9900); loopAt(9900);
             Game.creeps = savedCreeps;
             Object.assign(Memory.creeps, savedCreepMem);
-            rolesMod.builder.run = realRun; rolesMod.hauler.run = realHauler;
+            rolesMod.builder.run = realRun; rolesMod.hauler.run = realHauler; rolesMod.looter.run = realLooter;
+            assert(critSeen.looter === 2,
+                "cpu.throttle: a looter runs every tick below the full band - its work is walking (" + critSeen.looter + "/2)");
             assert(critSeen.builder === 2 && critSeen.hauler === 2 && seen.builder === 4 && seen.hauler === 2,
                 "cpu.throttle: builders run one tick in two below the full band, haulers every tick (" + JSON.stringify(critSeen) + " / " + JSON.stringify(seen) + ")");
             assert(edgeRuns === 2,
