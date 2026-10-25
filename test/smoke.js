@@ -11064,6 +11064,37 @@ Game.rooms.W1N2 = { name: "W1N2", controller: { my: false } };
         assert(start === "normal" && seen.every((b) => b === "normal") && dropped === "low",
             "0162: band hysteresis (" + start + " -> " + seen.join() + " -> " + dropped + ")");
 
+        // ROADMAP 0201: leaving critical also needs the measured window under limit - exitHeadroom
+        {
+            const meterMod = require(path.join(PROJECT, "src/utils/cpuMeter"));
+            const realSnap = meterMod.snapshot;
+            const savedLimit = Game.cpu.limit;
+            Game.cpu.limit = 20;
+            const climb = (used) => {
+                meterMod.snapshot = () => (used === null ? null : { used });
+                tier.reset();
+                Game.cpu.bucket = 500; Game.time++;
+                const first = tier.band();
+                Game.cpu.bucket = 1400; Game.time++;
+                return first + ">" + tier.band();
+            };
+            const busy = climb(19.3), quiet = climb(16), noWindow = climb(null);
+            // a fresh heap starts from the raw bucket, and the gate never pins a band down
+            meterMod.snapshot = () => ({ used: 25 });
+            tier.reset();
+            Game.cpu.bucket = 1400; Game.time++;
+            const fresh = tier.band();
+            Game.cpu.bucket = 5000; Game.time++;
+            const lowUp = tier.band();
+            meterMod.snapshot = realSnap;
+            Game.cpu.limit = savedLimit;
+            assert(busy === "critical>critical" && quiet === "critical>low" && noWindow === "critical>critical" &&
+                fresh === "low" && lowUp === "normal",
+                "0201: the band leaves critical only with exitHeadroom under the limit (" + [busy, quiet, noWindow, fresh, lowUp].join(" ") + ")");
+            assert(tier.tierOf("market") === 2,
+                "0201: market (unfiltered getAllOrders) is tier 2, off in the critical and low bands");
+        }
+
         // full band: tier 3 runs and the boost scales the configured knobs
         tier.reset();
         Game.cpu.bucket = 9600; Game.time++;

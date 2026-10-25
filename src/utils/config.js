@@ -1041,15 +1041,20 @@ const defaults = {
         shedBucket: 2000,
         // ROADMAP 0162: bucket bands (utils/cpuTier). critical < critical, low < low,
         // full >= full, normal in between; hysteresis = margin to cross an edge
-        bands: { critical: 1000, low: 3000, full: 9500, hysteresis: 250 },
+        // exitHeadroom (ROADMAP 0201): leaving critical also needs the last 60-tick script
+        // average this far under the limit (covers the ~2 CPU the engine spends after the
+        // script); null turns the gate off
+        bands: { critical: 1000, low: 3000, full: 9500, hysteresis: 250, exitHeadroom: 3 },
         // tier per guard() label prefix: critical runs T0, low T0-1, normal T0-2, full T0-3.
         // A label missing here runs as T0 (never switched off by omission).
         tiers: {
             planStore: 0, memoryCleanup: 0, bootstrapStorage: 0, intel: 0, spawn: 0, defense: 0,
             creep: 0, traffic: 0, rampart: 0, structure: 0, energyLedger: 0, intentMeter: 0, stats: 0,
-            plan: 1, terminalOps: 1, energyBalancing: 1, energyReport: 1, labReport: 1, boostLogistics: 1, craftLedger: 1, market: 1,
+            plan: 1, terminalOps: 1, energyBalancing: 1, energyReport: 1, labReport: 1, boostLogistics: 1, craftLedger: 1,
             intelRemote: 1,
-            craftPlanner: 2, marketFlip: 2, swingTrade: 2, cpuReport: 2,
+            // market (ROADMAP 0201): its unfiltered getAllOrders costs 6-19 CPU in one tick,
+            // a whole limit's worth - only from the normal band up
+            craftPlanner: 2, marketFlip: 2, swingTrade: 2, cpuReport: 2, market: 2,
             pixel: 3, raiding: 3, layoutPreview: 3, labRefine: 3,
         },
         // full band only: existing intervals divided / budgets multiplied by factor
