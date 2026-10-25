@@ -708,6 +708,48 @@ assert(orderGroups.energy.length === 1 && orderGroups.pixel.length === 1,
  RawMemory.segments[9] = savedSegment;
 }
 
+// ROADMAP 0201: a failed history save is retried once per currentInterval (it re-stringifies
+// the whole history), and at capacity the oldest sample of each resource is dropped
+{
+    const savedMarket0201 = Game.market;
+    const savedSegments0201 = RawMemory.segments, savedTime0201 = Game.time;
+    RawMemory.segments = Object.assign({}, savedSegments0201);
+    Game.market = {
+        getAllOrders: () => [
+            { resourceType: "energy", type: ORDER_SELL, price: 70, remainingAmount: 1000, amount: 2000 },
+            { resourceType: "energy", type: ORDER_BUY, price: 60, remainingAmount: 1000, amount: 2000 },
+        ],
+    };
+    Memory.settings = Memory.settings || {};
+    Memory.settings.market = { currentInterval: 10, snapshotInterval: 30, snapshotWindowTicks: 100000 };
+    marketHistoryStore.clear(); market.reset();
+    const realSave = marketHistoryStore.save, realStatus = marketHistoryStore.status;
+    let saves = 0;
+    marketHistoryStore.save = () => { saves++; return false; };
+    marketHistoryStore.status = () => ({ error: "history-capacity" });
+    Game.time = Math.ceil((Game.time + 1) / 30) * 30;
+    const t0 = Game.time;
+    for (let i = 0; i < 90; i++) { market.scan(); Game.time++; }
+    const failedSaves = saves;
+    const samples = market.snapshot().resources.energy.sampleCount;
+    marketHistoryStore.save = () => { saves++; return true; };
+    for (let i = 0; i < 20; i++) { market.scan(); Game.time++; }
+    const afterOk = saves - failedSaves;
+    for (let i = 0; i < 9; i++) { market.scan(); Game.time++; } // up to the next snapshot line
+    const idle = saves - failedSaves - afterOk;
+    marketHistoryStore.save = realSave; marketHistoryStore.status = realStatus;
+    market.reset(); marketHistoryStore.resetCache();
+    RawMemory.segments = savedSegments0201; Game.time = savedTime0201;
+    delete Memory.settings.market;
+    Game.market = savedMarket0201;
+    assert(failedSaves === 9,
+        "0201: a failing market history save is retried once per currentInterval, not every tick (" + failedSaves + " in 90 ticks from " + t0 + ")");
+    assert(samples === 1,
+        "0201: at history capacity the oldest sample of each resource is dropped so the next save can fit (samples " + samples + ")");
+    assert(afterOk === 1 && idle === 0,
+        "0201: once a save succeeds nothing is re-saved until the next snapshot (" + afterOk + "/" + idle + ")");
+}
+
 // --- ROADMAP 0096 follow-up: current book vs derived commodity price ---
 {
     const originalResources = RESOURCES_ALL;
@@ -11160,18 +11202,25 @@ Game.rooms.W1N2 = { name: "W1N2", controller: { my: false } };
                 return first + ">" + tier.band();
             };
             const busy = climb(19.3), quiet = climb(16), noWindow = climb(null);
-            // a fresh heap starts from the raw bucket, and the gate never pins a band down
+            // a fresh heap starts from the raw bucket; every upward move is gated, never a downward one
             meterMod.snapshot = () => ({ used: 25 });
             tier.reset();
             Game.cpu.bucket = 1400; Game.time++;
             const fresh = tier.band();
             Game.cpu.bucket = 5000; Game.time++;
-            const lowUp = tier.band();
+            const lowUpBusy = tier.band();
+            meterMod.snapshot = () => ({ used: 16 });
+            Game.cpu.bucket = 5000; Game.time++;
+            const lowUpQuiet = tier.band();
+            meterMod.snapshot = () => ({ used: 25 });
+            Game.cpu.bucket = 2000; Game.time++;
+            const downBusy = tier.band();
             meterMod.snapshot = realSnap;
             Game.cpu.limit = savedLimit;
             assert(busy === "critical>critical" && quiet === "critical>low" && noWindow === "critical>critical" &&
-                fresh === "low" && lowUp === "normal",
-                "0201: the band leaves critical only with exitHeadroom under the limit (" + [busy, quiet, noWindow, fresh, lowUp].join(" ") + ")");
+                fresh === "low" && lowUpBusy === "low" && lowUpQuiet === "normal" && downBusy === "low",
+                "0201: the band moves up only with exitHeadroom under the limit, and always moves down (" +
+                [busy, quiet, noWindow, fresh, lowUpBusy, lowUpQuiet, downBusy].join(" ") + ")");
             assert(tier.tierOf("market") === 2,
                 "0201: market (unfiltered getAllOrders) is tier 2, off in the critical and low bands");
         }

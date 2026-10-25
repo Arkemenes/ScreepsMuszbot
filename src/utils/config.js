@@ -1051,7 +1051,7 @@ const defaults = {
         shedBucket: 2000,
         // ROADMAP 0162: bucket bands (utils/cpuTier). critical < critical, low < low,
         // full >= full, normal in between; hysteresis = margin to cross an edge
-        // exitHeadroom (ROADMAP 0201): leaving critical also needs the last 60-tick script
+        // exitHeadroom (ROADMAP 0201): moving up a band also needs the last 60-tick script
         // average this far under the limit (covers the ~2 CPU the engine spends after the
         // script); null turns the gate off
         bands: { critical: 1000, low: 3000, full: 9500, hysteresis: 250, exitHeadroom: 3 },
@@ -1107,7 +1107,8 @@ const defaults = {
         dropMineralHaulerInCritical: true,
         // ROADMAP 0200: up to this band towers repair only critical-tier damage (each repair is a
         // 0.2 CPU intent, ~6.5/tick live); the builders take the rest. null turns it off.
-        towerCriticalOnlyMaxBand: "low",
+        // ROADMAP 0201: "normal" - the full repair came back at bucket 3000 and drained it again
+        towerCriticalOnlyMaxBand: "normal",
     },
     // ROADMAP 0185 (rooms/noStorageEconomy.js): a room with no storage and no link network
     // sizes its haulers by measured pressure and turns a lasting surplus into upgraders

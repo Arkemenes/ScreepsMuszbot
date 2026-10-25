@@ -39,10 +39,11 @@ function raw(bucket, t) {
     return "normal";
 }
 
-// ROADMAP 0201: leaving the critical band also needs the last measured window to sit
-// cpu.bands.exitHeadroom under the limit. Without it the bucket crossed critical + h, the
-// tier-1 modules came back, and it drained straight back under critical - h (live
-// 2026-10-24: a 725..1250 sawtooth, never refilling). No published window = stay put.
+// ROADMAP 0201: moving up a band also needs the last measured window to sit
+// cpu.bands.exitHeadroom under the limit. Without it the bucket crossed an edge + h, the
+// next tier came back, and it drained straight back under edge - h (live: a 725..1250
+// sawtooth on 2026-10-24, then 2750..3250 once critical was gated). No published window =
+// stay put. Moving down is never held.
 function headroomAllowsExit() {
     const h = config.get("cpu.bands.exitHeadroom", null);
     if (h === null || h === undefined || !(Number(h) >= 0)) return true;
@@ -66,7 +67,7 @@ function band() {
         // move only as far as the band the bucket clears with the margin
         if (up ? BANDS.indexOf(shifted) > BANDS.indexOf(current) : BANDS.indexOf(shifted) < BANDS.indexOf(current)) current = shifted;
     }
-    if (from === "critical" && current !== "critical" && !headroomAllowsExit()) current = "critical";
+    if (from && BANDS.indexOf(current) > BANDS.indexOf(from) && !headroomAllowsExit()) current = from;
     bandTick = Game.time;
     return current;
 }

@@ -11,6 +11,7 @@ const temporalSnapshots = {};
 let sampleSummaryCache = new WeakMap();
 let marketHistoryLoaded = false;
 let historyDirty = false;
+let capacityFailTick = null;
 
 function numberOrZero(value) {
     return typeof value === "number" && isFinite(value) ? value : 0;
@@ -257,6 +258,29 @@ function emptySnapshot() {
     return { tick: Game.time, resources };
 }
 
+// ROADMAP 0201: a failed save (history at its 10-page capacity, or no free segment slot)
+// used to be retried - re-stringifying the whole history - on every tick until it fit
+// (live 2026-10-25: 4.5-8.5 CPU/tick of market in the normal band, history at 10 pages).
+// At capacity the oldest sample of every resource is dropped and the next attempt waits for
+// the next currentInterval line; any other failure (a save deferred until its segments are
+// active) still retries on the next tick.
+function trySaveHistory() {
+    if (marketHistory.save(temporalSnapshots)) {
+        historyDirty = false;
+        capacityFailTick = null;
+        return;
+    }
+    if (marketHistory.status().error !== "history-capacity") return;
+    capacityFailTick = Game.time;
+    for (const resourceType in temporalSnapshots) {
+        const samples = temporalSnapshots[resourceType];
+        if (samples.length > 1) {
+            sampleSummaryCache.delete(samples);
+            samples.shift();
+        }
+    }
+}
+
 function scan() {
     if (firstSnapshotDueTick === null) firstSnapshotDueTick = Game.time;
     if (Game.cpu && Game.cpu.bucket < config.get("market.minBucket", 500)) return lastSnapshot;
@@ -285,13 +309,15 @@ function scan() {
         marketHistoryLoaded = true;
         historyBecameReady = true;
     }
-    // Hydration may finish between market scans. Flush real samples collected
-    // during loading before taking the cadence fast path.
-    if (historyDirty && marketHistoryLoaded && marketHistory.save(temporalSnapshots)) historyDirty = false;
     const currentInterval = Math.max(1, Number(config.get("market.currentInterval", 120)) || 120);
     const snapshotInterval = Math.max(1, Number(config.get("market.snapshotInterval", 3600)) || 3600);
     const dueTick = lastSnapshotTick === null ? firstSnapshotDueTick : lastSnapshotTick + snapshotInterval;
     const snapshotDue = Game.time >= dueTick;
+    // Hydration may finish between market scans. Flush real samples collected
+    // during loading before taking the cadence fast path (one attempt per interval;
+    // a due snapshot saves below anyway).
+    if (historyDirty && marketHistoryLoaded && !snapshotDue &&
+        (capacityFailTick === null || cadence.due(capacityFailTick, currentInterval))) trySaveHistory();
     // Delayed collection resumes immediately; it need not wait for the book grid.
     if (lastSnapshot && !historyBecameReady && !snapshotDue && !cadence.due(lastCurrentScanTick, currentInterval)) {
         return lastSnapshot;
@@ -336,7 +362,7 @@ function scan() {
     if (snapshotDue) {
         lastSnapshotTick = scheduledTick;
         historyDirty = true;
-        if (marketHistoryLoaded && marketHistory.save(temporalSnapshots)) historyDirty = false;
+        if (marketHistoryLoaded) trySaveHistory();
     }
     lastSnapshot = { tick: Game.time, resources };
     return lastSnapshot;
@@ -383,6 +409,7 @@ function reset() {
     for (const resourceType in temporalSnapshots) delete temporalSnapshots[resourceType];
     marketHistoryLoaded = false;
     historyDirty = false;
+    capacityFailTick = null;
     marketHistory.resetCache();
     medianCache = {};
     sampleSummaryCache = new WeakMap();

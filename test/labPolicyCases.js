@@ -396,7 +396,8 @@ module.exports = function labPolicyCases(PROJECT, assert) {
             runtime.tick(w.room, w.chain, w.item);
             assert(polls === 0 && w.item.run.planId === "wide-live" && w.item.run.evalKey === "completed-later",
                 "ARK-116: in the normal band a running plan is not refined (no policy poll, plan kept)");
-            Game.cpu.bucket = bucket;
+            // ROADMAP 0201: moving up a band needs measured headroom; start the band from a fresh heap
+            Game.cpu.bucket = bucket; load("src/utils/cpuTier").reset();
             Game.time++;
             runtime.tick(w.room, w.chain, w.item);
             assert(completed === 5 && w.item.run.produced.LH === 5 && w.item.run.planId === null,
