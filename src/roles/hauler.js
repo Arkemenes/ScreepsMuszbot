@@ -876,6 +876,13 @@ function pickDeliverNow(creep) {
     );
     if (target) { deliverRank = 1; return target.id; }
 
+    // ARK-286: cargo drawn from storage for a consumer that got filled meanwhile (the
+    // reservation ledger only discounts each carrier's current target, not the rest of
+    // its load) is held, not put back - the withdraw/deposit loop live on W4N49's
+    // bootstrap container. Below the reserve nothing optional may take it either.
+    const fromStorage = !!creep.memory.fromStorage && !!creep.room.storage;
+    if (fromStorage && !resourceTiers.aboveReserve(creep.room)) return null;
+
     // keep a minimum emergency buffer in storage - below the reserve it
     // outranks topping towers/labs beyond their essential needs, since an
     // empty storage means the room has nothing to fall back on
@@ -900,6 +907,7 @@ function pickDeliverNow(creep) {
     if (target) { deliverRank = 3; return target.id; }
 
     if (
+        !fromStorage &&
         creep.room.storage &&
         creep.room.storage.store.getFreeCapacity(RESOURCE_ENERGY) > 0
     ) {
@@ -1018,8 +1026,19 @@ function idleSkip(creep) {
     if (d.spawnHungry === undefined) d.spawnHungry = !spawnsAndExtensionsFull(creep.room);
     return !d.spawnHungry;
 }
-function markIdle(creep) {
-    idleChecks[creep.name] = { tick: Game.time, room: creep.room.name };
+// ARK-286 follow-up: a hauler holding a storage load with no consumer (pickDeliverNow never
+// sends it back) re-ran the whole delivery cascade every tick - live ~11 of them, ~2 CPU/tick.
+// Same recheck interval as the empty idle hauler; a hungry spawn/extension wakes it at once
+// (energyAvailable, no structure scan). A critical tower waits at most the interval.
+function holdSkip(creep) {
+    const every = cpuTier.scaled("hauler.idleRecheckTicks", 5);
+    if (!(every > 1)) return false;
+    const mark = idleChecks[creep.name];
+    if (!mark || !mark.hold || mark.room !== creep.room.name || Game.time < mark.tick || Game.time - mark.tick >= every) return false;
+    return spawnExtFull(creep.room);
+}
+function markIdle(creep, hold) {
+    idleChecks[creep.name] = { tick: Game.time, room: creep.room.name, hold: !!hold };
     if (Game.time - idleChecksGc >= 300 || Game.time < idleChecksGc) {
         idleChecksGc = Game.time;
         Object.keys(idleChecks).forEach((name) => {
@@ -1741,6 +1760,10 @@ function loadEnergyNow(creep, src) {
         src = Object.assign({}, src, { amount: quantity });
     }
     reservations.claim(creep, src.id);
+    // ARK-286: cargo drawn from storage never goes back to it (pickDeliverNow holds it
+    // instead); a later load from anywhere else makes the cargo depositable again
+    if (target === creep.room.storage) creep.memory.fromStorage = true;
+    else delete creep.memory.fromStorage;
     if (src.dest) creep.memory.forcedDeliver = src.dest;
     if (src.craftOwner) { creep.memory.fundedCraft = src.craftOwner; reservations.claimDeliver(creep, src.dest); }
     const trackBoost = Memory.rooms && Memory.rooms[creep.room.name] && Memory.rooms[creep.room.name].labBoostReservations;
@@ -1853,6 +1876,7 @@ var hauler = {
             // done once the tank is empty again - the next load starts fresh
             delete creep.memory.forcedDeliver;
             delete creep.memory.fundedCraft;
+            delete creep.memory.fromStorage;
             reservations.releaseDeliver(creep);
         } else if (creep.memory.job !== "deliver" && free === 0) {
             creep.memory.job = "deliver";
@@ -1949,6 +1973,10 @@ var hauler = {
         // normal cascade entirely as long as storage exists and has room;
         // otherwise falls back to it rather than getting stuck
         reservations.release(creep);
+        if (creep.memory.fromStorage && holdSkip(creep)) {
+            cpuMeter.record("spans", "hauler.holdSkip", 0); // calls/tick = cascades avoided
+            return;
+        }
         let id;
         if (
             creep.memory.forcedDeliver === "storage" &&
@@ -1968,13 +1996,21 @@ var hauler = {
             // deliver and never reach the empty-handed idle branch above - the excess
             // one recycles from here too (its load drops on the tombstone by the spawn)
             if (noStorageEconomy.isExcessHauler(creep, roomNeeds(creep.room).hauler)) {
+                // ARK-286: a held storage load goes back before the hauler is recycled
+                const storage = creep.room.storage;
+                if (creep.memory.fromStorage && storage && storage.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
+                    delete creep.memory.fromStorage;
+                    return;
+                }
                 creep.memory.recycle = true;
                 noStorageEconomy.recycle(creep);
                 return;
             }
+            if (creep.memory.fromStorage) markIdle(creep, true);
             idleNear(creep);
             return;
         }
+        if (idleChecks[creep.name]) delete idleChecks[creep.name];
         const target = Game.getObjectById(id);
         if (!target) return;
         reservations.claimDeliver(creep, id);

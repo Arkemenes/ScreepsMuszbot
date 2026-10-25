@@ -1567,6 +1567,42 @@ hle.memory.job = "load";
 hauler.run(hle);
 assert(hle._from !== "stor3",
     "hauler does not pull from storage with no consumer to feed");
+// ARK-286: a load drawn from storage whose consumer got filled meanwhile is held, not
+// put back (live W4N49: withdraw/deposit on the bootstrap container without end)
+{
+    const mkFull = (name, fromStorage) => {
+        const c = makeCreep(name, "hauler", { store: store(200, 200) });
+        c.memory.job = "deliver";
+        if (fromStorage) c.memory.fromStorage = true;
+        c.transfer = (t) => { c._to = t && t.id; return OK; };
+        c.moveTo = (t) => { c._move = t && t.id; return OK; };
+        return c;
+    };
+    Game.time++;
+    const held = mkFull("HlHeld", true), plain = mkFull("HlPlain", false);
+    hauler.run(held); hauler.run(plain);
+    // (the held one still idles near storage - range 3 - it just never transfers into it)
+    assert(held._to === undefined && plain._to === "stor3",
+        "ARK-286: a storage-drawn load with no consumer is held, an ordinary surplus still goes to storage (" +
+            [held._to, plain._to].join() + ")");
+    // the holder rechecks only every hauler.idleRecheckTicks while spawn/extensions are full
+    // (energyAvailable) - here the spawn store is hungry but energyAvailable says full, so
+    // a delivery can only happen if the cascade ran - and wakes at once when they are not
+    const savedSpawnStore = spawn.store, savedEA = room.energyAvailable, savedECA = room.energyCapacityAvailable;
+    spawn.store = Object.assign(store(100, 300), { getFreeCapacity: () => 200 });
+    room.energyAvailable = 300; room.energyCapacityAvailable = 300;
+    Game.time++;
+    held._to = undefined;
+    hauler.run(held);
+    const skipped = held._to === undefined;
+    room.energyAvailable = 100;
+    Game.time++;
+    hauler.run(held);
+    assert(skipped && held._to === "spawn1",
+        "ARK-286: a hauler holding a storage load skips the delivery cascade while spawn/extensions are full and wakes when they are hungry (" +
+            skipped + "," + held._to + ")");
+    spawn.store = savedSpawnStore; room.energyAvailable = savedEA; room.energyCapacityAvailable = savedECA;
+}
 room.storage = null;
 
 // hauler delivers to a normal tower below reserve, but never to a
