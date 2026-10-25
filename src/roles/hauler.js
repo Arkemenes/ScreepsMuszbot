@@ -39,6 +39,31 @@ function derived(room) {
     return derivedCache[room.name] || (derivedCache[room.name] = {});
 }
 
+// The hauler tunables, read once per tick: the cascade used to call config.get 10-30 times
+// per creep (several per tower), each a settings-path walk. Re-read when the clock moves or
+// Memory.settings is replaced (a reset); the values cannot change in between.
+let tunablesTick = -1;
+let tunablesSettings;
+let tunablesCache = null;
+function tunables() {
+    if (tunablesTick !== Game.time || tunablesSettings !== Memory.settings || !tunablesCache) {
+        tunablesTick = Game.time;
+        tunablesSettings = Memory.settings;
+        tunablesCache = {
+            repickTicks: config.get("hauler.repickTicks", 5),
+            deliverRepickTicks: config.get("hauler.deliverRepickTicks", 5),
+            bigDropLoad: config.get("hauler.bigDropLoad", 500),
+            minDropLoad: config.get("hauler.minDropLoad", 100),
+            minContainerLoad: config.get("hauler.minContainerLoad", 1000),
+            containerBackedUpThreshold: config.get("hauler.containerBackedUpThreshold", 1000),
+            toppingOffThreshold: config.get("hauler.toppingOffThreshold", 0.05),
+            towerCriticalRatio: config.get("tower.criticalRatio", 0.5),
+            towerCriticalRatioUnderAttack: config.get("tower.criticalRatioUnderAttack", 0.8),
+        };
+    }
+    return tunablesCache;
+}
+
 // Containers sitting next to an energy source - the piles a hauler drains.
 function sourceContainers(room) {
     const d = derived(room);
@@ -65,7 +90,7 @@ function sourceContainers(room) {
 // pipeline is jammed", that one is "worth a hauler's trip") and tuning one
 // shouldn't silently move the other.
 function containersBackedUp(room) {
-    const threshold = config.get("hauler.containerBackedUpThreshold", 1000);
+    const threshold = tunables().containerBackedUpThreshold;
     return sourceContainers(room).some(
         (c) => c.store[RESOURCE_ENERGY] >= threshold
     );
@@ -75,21 +100,27 @@ function containersBackedUp(room) {
 // its own capacity - shifts up under defenseActive (a tower nearly full
 // going into a fight is worth more than the same energy idle in storage).
 function towerCriticalRatio(room) {
-    const roomMem = Memory.rooms[room.name] || {};
-    return roomMem.defenseActive
-        ? config.get("tower.criticalRatioUnderAttack", 0.8)
-        : config.get("tower.criticalRatio", 0.5);
+    const d = derived(room);
+    if (d.towerCriticalRatio === undefined) {
+        const roomMem = Memory.rooms[room.name] || {};
+        d.towerCriticalRatio = roomMem.defenseActive
+            ? tunables().towerCriticalRatioUnderAttack
+            : tunables().towerCriticalRatio;
+    }
+    return d.towerCriticalRatio;
 }
 
 // Below criticalRatio: the room's real emergency tier, resolved with
 // whatever energy is available - never gated by the reserve (mirrors
-// essentialConsumer's spawn/extension case, same urgency).
+// essentialConsumer's spawn/extension case, same urgency). The energy test
+// goes first: almost every tower is full, so the source-defense lookup is
+// only worth making for the few that pass it.
 function isTowerCritical(s, room) {
     return (
         s.structureType === STRUCTURE_TOWER &&
-        !isSourceDefenseTower(s) &&
         s.store[RESOURCE_ENERGY] <
-            s.store.getCapacity(RESOURCE_ENERGY) * towerCriticalRatio(room)
+            s.store.getCapacity(RESOURCE_ENERGY) * towerCriticalRatio(room) &&
+        !isSourceDefenseTower(s)
     );
 }
 
@@ -110,13 +141,15 @@ function isTowerCritical(s, room) {
 // partition every tower into exactly two states, essential or optional,
 // with nothing in between.
 function towerDeliverable(s, room) {
+    // not a source-defense tower and not critical, i.e. not (low on energy) and not
+    // source-defense - the cheap energy tests first, the plan lookup last
     return (
         s.structureType === STRUCTURE_TOWER &&
-        !isSourceDefenseTower(s) &&
-        !isTowerCritical(s, room) &&
+        !(s.store[RESOURCE_ENERGY] <
+            s.store.getCapacity(RESOURCE_ENERGY) * towerCriticalRatio(room)) &&
         s.store.getFreeCapacity(RESOURCE_ENERGY) >
-            s.store.getCapacity(RESOURCE_ENERGY) *
-                config.get("hauler.toppingOffThreshold", 0.05)
+            s.store.getCapacity(RESOURCE_ENERGY) * tunables().toppingOffThreshold &&
+        !isSourceDefenseTower(s)
     );
 }
 
@@ -135,11 +168,8 @@ function spawnExtNeedingEnergy(room) {
         // everything full (the usual case): skip the per-extension store scan
         d.spawnExt = resourceTiers.spawnsAndExtensionsFull(room) ? [] : excludeDangerZone(
             _.filter(
-                roomCache.myStructures(room),
-                (s) =>
-                    (s.structureType === STRUCTURE_SPAWN ||
-                        s.structureType === STRUCTURE_EXTENSION) &&
-                    s.store.getFreeCapacity(RESOURCE_ENERGY) > 0
+                structureBuckets(room).spawnExt,
+                (s) => s.store.getFreeCapacity(RESOURCE_ENERGY) > 0
             ),
             room
         );
@@ -147,11 +177,68 @@ function spawnExtNeedingEnergy(room) {
     return d.spawnExt;
 }
 
+// One pass over the room's own structures (ramparts and all), shared by every derived list
+// that used to run its own filter over it (spawn+extension, towers, links, lab/factory/power
+// spawn): the raw buckets, in find order; each list applies its own predicate lazily. Labs
+// are only bucketed when one can ask for energy at all (labsMayNeedEnergy).
+function structureBuckets(room) {
+    const d = derived(room);
+    if (!d.buckets) {
+        const withLabs = labsMayNeedEnergy(room);
+        const spawnExt = [];
+        const towers = [];
+        const links = [];
+        const labs = [];
+        const list = roomCache.myStructures(room);
+        for (let i = 0; i < list.length; i++) {
+            const s = list[i];
+            switch (s.structureType) {
+                case STRUCTURE_SPAWN:
+                case STRUCTURE_EXTENSION:
+                    spawnExt.push(s);
+                    break;
+                case STRUCTURE_TOWER:
+                    towers.push(s);
+                    break;
+                case STRUCTURE_LINK:
+                    links.push(s);
+                    break;
+                case STRUCTURE_LAB:
+                    if (withLabs) labs.push(s);
+                    break;
+                case STRUCTURE_FACTORY:
+                case STRUCTURE_POWER_SPAWN:
+                    labs.push(s);
+                    break;
+            }
+        }
+        d.buckets = { spawnExt, towers, links, labs };
+    }
+    return d.buckets;
+}
+
+// A lab only takes energy up to transientStock.energyTarget: the craft.labEnergyTarget
+// baseline (0 by default), or what a lab boost reservation of the room requires. With a
+// baseline of 0 or less and no reservation in the room the target never exceeds what the
+// lab holds, so its need is 0 and the lab scan can be skipped. Anything unclear scans.
+function labsMayNeedEnergy(room) {
+    const baseline = config.get("craft.labEnergyTarget", 0);
+    if (!(typeof baseline === "number" && baseline <= 0)) return true;
+    const claims = labReservations.all(room.name);
+    for (const id in claims) return true;
+    return false;
+}
+
+// The room's own towers, from the shared pass - not a filter over every own structure each.
+function ownTowers(room) {
+    return structureBuckets(room).towers;
+}
+
 function criticalTowers(room) {
     const d = derived(room);
     if (!d.criticalTowers) {
         d.criticalTowers = excludeDangerZone(
-            _.filter(roomCache.myStructures(room), (s) =>
+            _.filter(ownTowers(room), (s) =>
                 isTowerCritical(s, room)
             ),
             room
@@ -185,7 +272,7 @@ function labFactoryPowerSpawnNeedingEnergy(room) {
     if (!d.labs) {
         d.labs = excludeDangerZone(
             _.filter(
-                roomCache.myStructures(room),
+                structureBuckets(room).labs,
                 (s) =>
                     (s.structureType === STRUCTURE_LAB && !((labReservations.entry(room.name, s.id) || {}).managedBy && labReservations.blocked(room.name, s.id)) ||
                         s.structureType === STRUCTURE_FACTORY ||
@@ -236,7 +323,7 @@ function toppableTowers(room) {
     const d = derived(room);
     if (!d.toppableTowers) {
         d.toppableTowers = excludeDangerZone(
-            _.filter(roomCache.myStructures(room), (s) =>
+            _.filter(ownTowers(room), (s) =>
                 towerDeliverable(s, room)
             ),
             room
@@ -500,8 +587,8 @@ function pickLoad(creep) {
         last &&
         last.room === room.name &&
         Game.time >= last.tick &&
-        Game.time - last.tick < config.get("hauler.repickTicks", 5) &&
-        biggestEnergyDrop(room) <= config.get("hauler.bigDropLoad", 500)
+        Game.time - last.tick < tunables().repickTicks &&
+        biggestEnergyDrop(room) <= tunables().bigDropLoad
     ) {
         // ARK-116: "nothing to load" is kept too (a hauler walking to a mineral job asked every
         // tick), but only while spawn/extensions are full - a hungry room asks again at once
@@ -526,7 +613,7 @@ function pickLoad(creep) {
 }
 
 function pickLoadNow(creep) {
-    const bigDropMin = config.get("hauler.bigDropLoad", 500);
+    const bigDropMin = tunables().bigDropLoad;
     const drops = energyDropCandidates(creep.room);
     let reservationChecks;
     const availableToWithdraw = (target) => {
@@ -667,7 +754,7 @@ function pickLoadNow(creep) {
         }
     }
 
-    const minDrop = config.get("hauler.minDropLoad", 100);
+    const minDrop = tunables().minDropLoad;
     const dropped = biggestEnergyDrop(creep.room) <= minDrop ? null : cpuMeter.span(
         "hauler.pickLoad.commonDropPath",
         () => creep.pos.findClosestByPath(drops, {
@@ -713,7 +800,7 @@ function pickLoadNow(creep) {
     // Only worth a trip once it's built up hauler.minContainerLoad - a
     // near-empty container is better left to fill up more before someone
     // comes for it.
-    const minLoad = config.get("hauler.minContainerLoad", 1000);
+    const minLoad = tunables().minContainerLoad;
     const container = cpuMeter.span(
         "hauler.pickLoad.containerPath",
         () => creep.pos.findClosestByPath(sourceContainers(creep.room), {
@@ -746,9 +833,8 @@ function nonCollectorLinksWithEnergy(room) {
     if (!d.links) {
         d.links = excludeDangerZone(
             _.filter(
-                roomCache.myStructures(room),
+                structureBuckets(room).links,
                 (s) =>
-                    s.structureType === STRUCTURE_LINK &&
                     typeof s.isCollector === "function" &&
                     !s.isCollector() &&
                     s.store[RESOURCE_ENERGY] > 0
@@ -759,6 +845,9 @@ function nonCollectorLinksWithEnergy(room) {
     return d.links;
 }
 
+// Deliberately not resourceTiers' 60-tick cached copy: the hauler has always seen a plan
+// change on the next tick, and the energy tests that now run first already keep this
+// lookup (and the plan index it rebuilds each tick) away from the full towers.
 function isSourceDefenseTower(structure) {
     const entries = planEntriesAt(
         structure.room.name,
@@ -791,7 +880,7 @@ let deliverRank = -1;
 const deliverPicks = {}; // creep name -> { id, rank, tick, room } (heap only)
 let deliverPicksGc = 0;
 function deliverPickValid(creep, last) {
-    if (last.room !== creep.room.name || Game.time < last.tick || Game.time - last.tick >= config.get("hauler.deliverRepickTicks", 5)) return false;
+    if (last.room !== creep.room.name || Game.time < last.tick || Game.time - last.tick >= tunables().deliverRepickTicks) return false;
     if (last.rank !== 0 && last.rank !== 1 && last.rank !== 2 && last.rank !== 4) return false;
     const target = Game.getObjectById(last.id);
     if (!target || !(reservations.availableDeliver(creep, target) > 0)) return false;
@@ -807,7 +896,7 @@ function deliverPickValid(creep, last) {
     return last.rank === 2 ? !resourceTiers.aboveReserve(creep.room) : resourceTiers.aboveReserve(creep.room);
 }
 function pickDeliver(creep) {
-    if (config.get("hauler.deliverRepickTicks", 5) > 1) {
+    if (tunables().deliverRepickTicks > 1) {
         const last = deliverPicks[creep.name];
         if (last && deliverPickValid(creep, last)) {
             cpuMeter.record("spans", "hauler.deliverKept", 0); // calls/tick = cascades avoided
@@ -941,11 +1030,10 @@ function fallbackTowers(room) {
     if (!d.fallbackTowers) {
         d.fallbackTowers = excludeDangerZone(
             _.filter(
-                roomCache.myStructures(room),
+                ownTowers(room),
                 (s) =>
-                    s.structureType === STRUCTURE_TOWER &&
-                    !isSourceDefenseTower(s) &&
-                    s.store.getFreeCapacity(RESOURCE_ENERGY) > 0
+                    s.store.getFreeCapacity(RESOURCE_ENERGY) > 0 &&
+                    !isSourceDefenseTower(s)
             ),
             room
         );
@@ -1023,7 +1111,8 @@ function idleSkip(creep) {
     if (creep.store.getUsedCapacity() > 0) return false;
     if (cpuTier.band() === "critical" && config.get("cpu.idleSkipWhenHungry", true)) return true;
     const d = derived(creep.room);
-    if (d.spawnHungry === undefined) d.spawnHungry = !spawnsAndExtensionsFull(creep.room);
+    // energyAvailable, not the per-extension store scan (the same answer the pickers use)
+    if (d.spawnHungry === undefined) d.spawnHungry = !spawnExtFull(creep.room);
     return !d.spawnHungry;
 }
 // ARK-286 follow-up: a hauler holding a storage load with no consumer (pickDeliverNow never
@@ -1048,10 +1137,6 @@ function markIdle(creep, hold) {
 }
 
 function waitForEnergy(creep) {
-    return cpuMeter.span("hauler.waitForEnergy", () => waitForEnergyNow(creep));
-}
-
-function waitForEnergyNow(creep) {
     const link = receivingLink(creep.room, creep.pos, {
         awayFromController: true,
     });
@@ -1793,10 +1878,10 @@ var hauler = {
         // legacy: fold pre-consolidation harvesters into this role
         if (creep.memory.role === "harvester") creep.memory.role = "hauler";
 
-        if (cpuMeter.span("hauler.cover", () => takeCover(creep))) return;
+        if (takeCover(creep)) return;
         // ROADMAP 0185: an excess hauler of a storage-less room goes back to the spawn
         if (creep.memory.recycle && noStorageEconomy.recycle(creep)) return;
-        if (cpuMeter.span("hauler.terminalJob", () => terminalOps.runHauler(creep))) return;
+        if (terminalOps.runHauler(creep)) return;
 
         // ROADMAP 0107 (user request): an in-progress battlefield loot trip
         // always runs to completion - grab everything the body's still
@@ -1807,10 +1892,7 @@ var hauler = {
             return;
         }
 
-        if (cpuMeter.span(
-            "hauler.bootstrapStorage",
-            () => bootstrapStorage.runHauler(creep, () => !!essentialConsumer(creep))
-        )) return;
+        if (bootstrapStorage.runHauler(creep, () => !!essentialConsumer(creep))) return;
 
         // ROADMAP 0051: finish an in-progress non-energy job before
         // touching energy logic again - see the block's own comment above.
@@ -2058,6 +2140,12 @@ var hauler = {
     idleSkip,
     markIdle,
     deliverPickValid,
+    criticalTowers,
+    toppableTowers,
+    fallbackTowers,
+    spawnExtNeedingEnergy,
+    labFactoryPowerSpawnNeedingEnergy,
+    nonCollectorLinksWithEnergy,
 };
 
 module.exports = hauler;

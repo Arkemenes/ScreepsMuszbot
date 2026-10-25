@@ -2,6 +2,9 @@ let creepLogic = require("./roles");
 const cpuMeter = require("./utils/cpuMeter");
 const energyLedger = require("./utils/energyLedger");
 let structureLogic = require("./structures");
+const structureIndex = require("./utils/structureIndex");
+// the dispatch loop only needs the owned structures that have logic (ramparts run per room)
+structureIndex.track(Object.keys(structureLogic).filter((type) => type !== STRUCTURE_RAMPART));
 let roomLogic = require("./rooms");
 let prototypes = require("./prototypes");
 let utils = require("./utils");
@@ -389,6 +392,13 @@ module.exports.loop = function () {
             guard("craftLedger", () => require("./utils/craftLedger").tick());
             const throttle = roleThrottle();
             let throttled = 0;
+            // one clock read per creep instead of a guard()'s two: each item is timed from the
+            // previous read, and the sums reach the same meter keys (modules.creep,
+            // roles.<role>, creepRooms.<room>) once, after the loop
+            const creepMeter = cpuMeter.batch();
+            const creepAllowed = cpuTier.allows("creep");
+            const trafficAllowed = cpuTier.allows("traffic");
+            let lap = Game.cpu.getUsed();
             for (var name in Game.creeps) {
                 var creep = Game.creeps[name];
                 let role = creep.memory.role;
@@ -406,17 +416,37 @@ module.exports.loop = function () {
                     cpuTier.skip("role:" + role);
                     continue;
                 }
-                // one guard per creep (2026-10-22: a second one just for traffic.record doubled
-                // the per-creep metering overhead); a traffic error never stops the role
+                // one timed block per creep (2026-10-22: a second one just for traffic.record
+                // doubled the per-creep metering overhead); a traffic error never stops the role.
+                // The try/catch logs exactly like guard() does.
                 if (creepLogic[role]) {
-                    guard("creep:" + name, () => {
+                    const workRoom = creep.memory.home || creep.room.name;
+                    if (!creepAllowed) { cpuTier.skip("creep"); continue; }
+                    try {
                         try { utils.traffic.record(creep); } catch (e) { console.log("[traffic:" + name + "] " + (e && e.stack ? e.stack : e)); }
                         creepLogic[role].run(creep);
-                    }, "roles", role, "creepRooms", creep.memory.home || creep.room.name);
+                    } catch (e) {
+                        console.log("[creep:" + name + "] " + (e && e.stack ? e.stack : e));
+                    }
+                    const now = Game.cpu.getUsed();
+                    const used = now - lap;
+                    lap = now;
+                    creepMeter.hit("modules", "creep", used);
+                    creepMeter.hit("roles", role, used);
+                    creepMeter.hit("creepRooms", workRoom, used);
                 } else {
-                    guard("traffic:" + name, () => utils.traffic.record(creep));
+                    if (!trafficAllowed) { cpuTier.skip("traffic"); continue; }
+                    try {
+                        utils.traffic.record(creep);
+                    } catch (e) {
+                        console.log("[traffic:" + name + "] " + (e && e.stack ? e.stack : e));
+                    }
+                    const now = Game.cpu.getUsed();
+                    creepMeter.hit("modules", "traffic", now - lap);
+                    lap = now;
                 }
             }
+            creepMeter.flush();
             guard("traffic:trace", () => utils.traffic.flushScoutTrace());
             // age the traffic counters down (heap-only, gated internally to
             // once every DECAY_INTERVAL ticks)
@@ -435,20 +465,32 @@ module.exports.loop = function () {
                 guard("rampart:" + r.name, () => structureLogic.rampart.runRoom(r), "structures", "rampart")
             );
             // run each structure role see /structures/index.js
-            for (var id in Game.structures) {
-                var structure = Game.structures[id];
-                let structureType = structure.structureType;
+            // (the heap index in utils/structureIndex keeps the walk off the structures that have
+            // no logic; same timing scheme as the creep loop: modules.structure + structures.<type>)
+            const structureMeter = cpuMeter.batch();
+            const structureAllowed = cpuTier.allows("structure");
+            lap = Game.cpu.getUsed();
+            const dispatched = structureIndex.resolve();
+            for (let i = 0; i < dispatched.length; i++) {
+                const structure = dispatched[i];
+                const structureType = structure.structureType;
                 if (structureType === STRUCTURE_RAMPART) continue;
 
                 if (structureLogic[structureType]) {
-                    guard(
-                        "structure:" + id,
-                        () => structureLogic[structureType].run(structure),
-                        "structures",
-                        structureType
-                    );
+                    if (!structureAllowed) { cpuTier.skip("structure"); continue; }
+                    try {
+                        structureLogic[structureType].run(structure);
+                    } catch (e) {
+                        console.log("[structure:" + structure.id + "] " + (e && e.stack ? e.stack : e));
+                    }
+                    const now = Game.cpu.getUsed();
+                    const used = now - lap;
+                    lap = now;
+                    structureMeter.hit("modules", "structure", used);
+                    structureMeter.hit("structures", structureType, used);
                 }
             }
+            structureMeter.flush();
             // free up memory if structure no longer exists
             for (var sid in Memory.structures) {
                 if (!Game.structures[sid]) {

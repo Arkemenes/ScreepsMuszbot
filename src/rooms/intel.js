@@ -1,6 +1,5 @@
 const { getHostiles } = require("../utils/hostiles");
 const roomCache = require("../utils/roomCache");
-const cpuMeter = require("../utils/cpuMeter");
 const transitSafety = require("../utils/transitSafety");
 const keeperTransit = require("../utils/keeperTransit");
 const mapExits = require("../utils/mapExits");
@@ -50,27 +49,26 @@ function getIntel(room) {
         mem.hasController = room.controller ? true : false;
     }
 
-    cpuMeter.span("intel.controller", () => {
-        const controller = room.controller;
-        mem.reservation = controller ? controller.reservation : undefined;
-        // ROADMAP 0197: false/0 are not stored (~460 rooms); every reader treats missing as false/0
-        mem.my = controller && controller.my || undefined;
-        mem.owner =
-            controller && controller.owner
-                ? controller.owner.username
-                : undefined;
-        // RCL of ANY scouted/observed room, not just our own (needs.js already
-        // has its own copy for owned rooms) - rooms/raiding.js (ROADMAP 0032
-        // O4) needs this to judge how dangerous a foreign room could be.
-        mem.controllerLevel = controller && controller.level || undefined;
-    });
+    // (no inner spans: main.js already times each room's getIntel under the "intel" module)
+    const controller = room.controller;
+    mem.reservation = controller ? controller.reservation : undefined;
+    // ROADMAP 0197: false/0 are not stored (~460 rooms); every reader treats missing as false/0
+    mem.my = controller && controller.my || undefined;
+    mem.owner =
+        controller && controller.owner
+            ? controller.owner.username
+            : undefined;
+    // RCL of ANY scouted/observed room, not just our own (needs.js already
+    // has its own copy for owned rooms) - rooms/raiding.js (ROADMAP 0032
+    // O4) needs this to judge how dangerous a foreign room could be.
+    mem.controllerLevel = controller && controller.level || undefined;
 
-    cpuMeter.span("intel.transitSafety", () => transitSafety.observeRoom(room));
-    const hostiles = cpuMeter.span("intel.hostiles", () => getHostiles(room));
+    transitSafety.observeRoom(room);
+    const hostiles = getHostiles(room);
     // ROADMAP 0146: the zero/false defaults are not stored (undefined is not serialised);
     // every reader treats a missing enemies/enemyStructures/numberOfTowers/hasInvaderCore as 0/false
     mem.enemies = hostiles.length || undefined;
-    cpuMeter.span("intel.keeperTransit", () => keeperTransit.observe(room));
+    keeperTransit.observe(room);
     if (room.controller && room.controller.my) {
         mem.defenseActive = hostiles.length > 0;
     }
@@ -89,23 +87,21 @@ function getIntel(room) {
         Game.time < scannedAt
     ) {
         enemyScanTicks.set(room.name, Game.time);
-        cpuMeter.span("intel.enemyScan", () => {
-            const enemyStructures = room.find(FIND_HOSTILE_STRUCTURES, {
-                filter: (s) => s.structureType != STRUCTURE_POWER_BANK,
-            });
-            mem.enemyStructures = enemyStructures.length || undefined;
-            // ROADMAP 0032 O2 - console raidRoom() targets this directly.
-            mem.hasInvaderCore = enemyStructures.some(
-                (s) => s.structureType === STRUCTURE_INVADER_CORE
-            ) || undefined;
-            // a room we do not own has no towers of ours: the hostile ones are all there are, so
-            // observing a room needs no full FIND_STRUCTURES just to count them (see below)
-            if (!(room.controller && room.controller.my)) {
-                mem.numberOfTowers = enemyStructures.filter(
-                    (s) => s.structureType === STRUCTURE_TOWER
-                ).length || undefined;
-            }
+        const enemyStructures = room.find(FIND_HOSTILE_STRUCTURES, {
+            filter: (s) => s.structureType != STRUCTURE_POWER_BANK,
         });
+        mem.enemyStructures = enemyStructures.length || undefined;
+        // ROADMAP 0032 O2 - console raidRoom() targets this directly.
+        mem.hasInvaderCore = enemyStructures.some(
+            (s) => s.structureType === STRUCTURE_INVADER_CORE
+        ) || undefined;
+        // a room we do not own has no towers of ours: the hostile ones are all there are, so
+        // observing a room needs no full FIND_STRUCTURES just to count them (see below)
+        if (!(room.controller && room.controller.my)) {
+            mem.numberOfTowers = enemyStructures.filter(
+                (s) => s.structureType === STRUCTURE_TOWER
+            ).length || undefined;
+        }
     }
 
     mem.lastVisit = Game.time;
@@ -121,10 +117,9 @@ function getIntel(room) {
 
     // read by rooms/raiding.js only, for rooms we do not own (counted by the enemy scan above)
     if (room.controller && room.controller.my) {
-        // ARK-116: usually the first structure read of the tick, so it pays the room's shared
-        // roomCache FIND_STRUCTURES fill - spanned to keep that apart from intel's own work
-        mem.numberOfTowers = cpuMeter.span("intel.structures", () =>
-            roomCache.structuresByType(room, STRUCTURE_TOWER).length) || undefined;
+        // usually the first structure read of the tick, so it pays the room's shared roomCache
+        // FIND_STRUCTURES fill (the bulk of an owned room's getIntel)
+        mem.numberOfTowers = roomCache.structuresByType(room, STRUCTURE_TOWER).length || undefined;
     }
 }
 

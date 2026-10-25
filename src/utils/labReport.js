@@ -30,6 +30,11 @@
 // T3 (coverage/regime): regime = RCL + lab count; a new regime starts a new epoch and keeps the
 // old one's summary as c.previous. c.observedMs adds wall-clock time between consecutive observed
 // ticks (each gap capped at labReport.maxGapMs); a reset or skipped tick only counts in c.gaps.
+// Sampling (ARK-289): classifying every lab every tick was the cost, so observe() classifies on
+// one tick in labReport.sampleTicks (5; 1 = every tick) and weights that sample by the ticks since
+// the previous one (c.ticks, labTicks, every state and the gap counters grow by that weight), so
+// the ratios are unchanged in expectation. Only the classification is sampled: confirm() still
+// runs every tick while a claim is pending (exact), and observedMs / gaps count sample to sample.
 // evidence(room) is "bounded" only with labReport.requiredMs (48h) observed in one regime and
 // confirmedShare >= labReport.minConfirmedShare (0.95) - the OPERATE_LAB gate's input.
 const config = require("./config");
@@ -108,9 +113,13 @@ function classify(roomName, lab, reaction) {
 function observe() {
     if (config.get("labReport.enabled", true) === false || lastTick === Game.time) return;
     lastTick = Game.time;
-    cpuMeter.span("labReport.confirm", confirm);
+    if (pending.length) cpuMeter.span("labReport.confirm", confirm);
+    const every = Math.max(1, Math.floor(Number(config.get("labReport.sampleTicks", 5))) || 1);
+    const behind = lastObserve ? Game.time - lastObserve.tick : 0;
+    if (lastObserve && behind > 0 && behind < every) return; // not a sample tick
     const ms = clock.now();
-    const consecutive = !!lastObserve && lastObserve.tick === Game.time - 1;
+    const consecutive = !!lastObserve && behind > 0 && behind <= every;
+    const weight = consecutive ? behind : 1;
     const elapsed = consecutive ? Math.max(0, Math.min(ms - lastObserve.ms, Number(config.get("labReport.maxGapMs", 10000)))) : 0;
     lastObserve = { tick: Game.time, ms };
     for (const room of Game.myRooms || []) {
@@ -127,25 +136,25 @@ function observe() {
         c.regime = regime;
         if (consecutive && c.ticks > 0) c.observedMs = (c.observedMs || 0) + elapsed;
         else if (c.ticks > 0) c.gaps = (c.gaps || 0) + 1;
-        c.ticks++;
-        c.labTicks += labs.length;
+        c.ticks += weight;
+        c.labTicks += labs.length * weight;
         const outputs = new Map(), inputs = new Set();
         const reactions = labReactions.list(room.name);
         const gap = c.gap || (c.gap = { since: Game.time, ticks: 0, none: 0, outputTicks: 0 });
-        gap.ticks++;
-        if (!reactions.length) gap.none++;
+        gap.ticks += weight;
+        if (!reactions.length) gap.none += weight;
         for (const reaction of reactions) {
             for (const id of labReactions.outputsOf(reaction)) outputs.set(id, reaction);
             inputs.add(reaction.input1); inputs.add(reaction.input2);
         }
         for (const lab of labs) {
             const reaction = outputs.get(lab.id);
-            if (!reaction) { if (inputs.has(lab.id)) c.inputTicks = (c.inputTicks || 0) + 1; else c.unassigned++; continue; }
+            if (!reaction) { if (inputs.has(lab.id)) c.inputTicks = (c.inputTicks || 0) + weight; else c.unassigned += weight; continue; }
             const state = classify(room.name, lab, reaction);
-            c.outputTicks++;
-            gap.outputTicks++;
-            c.states[state] = (c.states[state] || 0) + 1;
-            if (state === "reacting") { c.reactions++; c.amount += ran.get(lab.id) || 0; }
+            c.outputTicks += weight;
+            gap.outputTicks += weight;
+            c.states[state] = (c.states[state] || 0) + weight;
+            if (state === "reacting") { c.reactions += weight; c.amount += (ran.get(lab.id) || 0) * weight; }
         }
     }
 }

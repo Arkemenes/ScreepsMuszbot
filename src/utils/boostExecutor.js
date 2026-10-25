@@ -20,7 +20,7 @@
 //   confirm(room) next tick: boostConfirmation.reconcile against the body and the lab's stock ->
 //                 partsConfirmed / consumed, then boostLogistics.cancel(..., "applied") drains the
 //                 leftovers and frees the lab. A missing creep or lab ends it as uncertain.
-// Heap: the last plan tick per room. Memory: only the boostLogistics record (labBoostReservations).
+// Heap: the next plan tick per room (tick() returns at once unless a record exists or a plan is due). Memory: only the boostLogistics record (labBoostReservations).
 const config = require("./config");
 const census = require("./census");
 const roomCache = require("./roomCache");
@@ -33,7 +33,7 @@ const labReservations = require("./labReservations");
 const market = require("./market");
 const boostPolicy = require("./boostPolicy");
 
-const lastPlan = {}; // roomName -> tick
+const nextPlan = {}; // roomName -> tick of the next plan (staggered; doubled after no-candidate-builder / no-free-lab)
 const last = {}; // roomName -> { tick, result }
 
 function records(room) {
@@ -174,17 +174,36 @@ function confirm(room) {
     }
 }
 
+// Stagger: the first plan of a room waits a name-hash share of the interval, so rooms do not all plan on one tick.
+function offsetOf(name, every) {
+    let h = 0;
+    for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) % 100003;
+    return h % Math.max(1, every);
+}
+
+function hasRecords(room) {
+    for (const id in records(room)) return true;
+    return false;
+}
+
 function tick(room) {
+    const every = Number(config.get("boost.planInterval", 50));
+    let next = nextPlan[room.name];
+    // a clock that went back (reset) or a stale far-future mark: schedule afresh
+    if (next !== undefined && next - Game.time > every * 2) next = undefined;
+    if (next === undefined) next = nextPlan[room.name] = Game.time + offsetOf(room.name, every);
+    // idle rooms (no record to confirm, no plan due) cost nothing
+    if (Game.time < next && !hasRecords(room)) return;
     if (config.get("boost.enabled", true) === false || !logistics.enabled(room)) return;
     confirm(room);
-    const every = Number(config.get("boost.planInterval", 50));
-    if (lastPlan[room.name] !== undefined && Game.time - lastPlan[room.name] < every && Game.time >= lastPlan[room.name]) return;
-    lastPlan[room.name] = Game.time;
-    plan(room);
+    if (Game.time < next) return;
+    const result = plan(room);
+    const blocked = result && (result.reason === "no-candidate-builder" || result.reason === "no-free-lab");
+    nextPlan[room.name] = Game.time + every * (blocked ? 2 : 1);
 }
 
 function status(roomName) {
     return last[roomName] || null;
 }
 
-module.exports = { tick, plan, claim, confirm, status };
+module.exports = { tick, plan, claim, confirm, status, nextPlan };

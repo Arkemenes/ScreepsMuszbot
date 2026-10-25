@@ -32,6 +32,8 @@ const cpuMeter = require("./cpuMeter");
 const rings = {}; // roomName -> [sample], oldest first
 let lastTick = -1;
 let lastAuto = -1;
+// report() per (room, window) for the current tick: one publish asks for the same window several times
+let memoTick = -1, memo = {};
 const workCache = new Map(); // creep id -> WORK parts (a creep's part types never change)
 
 function windowTicks() {
@@ -79,6 +81,7 @@ function observe() {
     if (lastTick === Game.time) return;
     if (Game.time < lastTick) for (const name of Object.keys(rings)) delete rings[name];
     lastTick = Game.time;
+    memoTick = -1; // the rings are about to change
     const acted = cpuMeter.span("energyReport.acted", () => energyLedger.actedIds());
     const keep = windowTicks(), block = sampleTicks();
     const live = new Set();
@@ -137,8 +140,15 @@ function observe() {
     }
 }
 
+// Read-only: callers within a tick share the returned object.
 function report(roomName, n) {
     const want = Math.max(1, Math.floor(Number(n) || windowTicks()));
+    if (memoTick !== Game.time) { memoTick = Game.time; memo = {}; }
+    const key = roomName + ":" + want;
+    return memo[key] || (memo[key] = buildReport(roomName, want));
+}
+
+function buildReport(roomName, want) {
     const ring = rings[roomName] || [];
     // blocks are kept whole: the window edge is exact to one block (sampleTicks)
     const samples = ring.filter((s) => s.t > Game.time - want);
@@ -246,6 +256,6 @@ function summary(roomName, n) {
             occupancy: round(r.actions.occupancy, 3), workerWork: round(r.actions.workerWorkTicks / Math.max(1, r.observedTicks), 1) } : null };
 }
 
-function reset() { for (const name of Object.keys(rings)) delete rings[name]; lastTick = -1; lastAuto = -1; workCache.clear(); }
+function reset() { for (const name of Object.keys(rings)) delete rings[name]; lastTick = -1; lastAuto = -1; memoTick = -1; workCache.clear(); }
 
 module.exports = { observe, report, summary, context, subwindowRates, reset };

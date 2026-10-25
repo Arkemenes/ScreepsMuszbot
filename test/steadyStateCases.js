@@ -107,7 +107,9 @@ module.exports = function (project, assert) {
         // --- ROADMAP 0152: an idle hauler searches when it goes idle, then every 5 ticks
         {
             const hauler = require(path.join(project, "src/roles/hauler"));
+            // ARK-289: idleSkip reads the engine's energyAvailable, not the extensions' stores
             const mkRoom = (name, hungry) => ({ name, controller: undefined,
+                energyAvailable: hungry ? 250 : 300, energyCapacityAvailable: 300,
                 find: () => hungry ? [{ structureType: STRUCTURE_SPAWN, store: { getFreeCapacity: () => 50 } }] : [] });
             const mkCreep = (room, carrying) => ({ name: "IdleH1", room, store: { getUsedCapacity: () => carrying || 0 } });
             let t = 90000;

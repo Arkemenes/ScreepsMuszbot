@@ -7,7 +7,8 @@ module.exports = function (project, assert) {
         const objects = {};
         const at = (time) => {
             now = time;
-            global.Game = Object.assign({}, saved.game, { time, creeps: { Idle1: { memory: {}, store: { getUsedCapacity: () => 0 } }, Carrier: { memory: {}, name: "Carrier", store: { getUsedCapacity: () => 200 } } },
+            // ARK-289: the reservation ledgers are built from the census, which reads creep.room
+            global.Game = Object.assign({}, saved.game, { time, creeps: { Idle1: { memory: {}, room: { name: "BuildRoom" }, store: { getUsedCapacity: () => 0 } }, Carrier: { memory: {}, name: "Carrier", room: { name: "DelRoom" }, store: { getUsedCapacity: () => 200 } } },
                 getObjectById: (id) => objects[id] || null });
         };
         global.Memory = { settings: {}, rooms: {} };

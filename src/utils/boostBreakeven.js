@@ -85,9 +85,11 @@ function buildContext(room, compound, candidate) {
     return { ctx, evidence, energyPrice, resources };
 }
 
-function evaluate(room, compound) {
+// `prebuilt`: a context already built for this room this call (the published break-even
+// ignores the compound, so summary() builds it once for all compounds - worth() only reads it)
+function evaluate(room, compound, prebuilt) {
     const fail = (reason) => ({ status: "unknown", reason, compound });
-    const built = buildContext(room, compound);
+    const built = prebuilt || buildContext(room, compound);
     if (built.fail) return fail(built.fail);
     const { ctx, evidence, energyPrice, resources } = built;
     const w = boostPolicy.worth("builder", compound, ctx);
@@ -107,8 +109,9 @@ function round(v, d) { return v === null || v === undefined ? null : Math.round(
 // compact per-compound numbers for Memory.stats
 function summary(room) {
     const out = {};
+    let built;
     for (const compound of config.get("boost.breakevenCompounds", ["XLH2O", "LH2O", "LH"])) {
-        const e = evaluate(room, compound);
+        const e = evaluate(room, compound, built || (built = buildContext(room, compound)));
         out[compound] = e.status === "ready"
             ? { breakeven: round(e.breakevenPrice, 1), market: round(e.marketPrice, 1), worth: e.worthAtMarket ? 1 : 0, gross: Math.round(e.grossBenefit) }
             : { reason: e.reason };

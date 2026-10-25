@@ -93,8 +93,21 @@ function rule(map, key) {
     return defs && defs[key];
 }
 
+// The answer cannot change inside a tick (band() holds per tick), and guard() asks once per
+// call - ~200 times a tick for a few dozen labels. A replaced Memory.settings object also
+// drops the cache (tests and console overrides swap it within one tick).
+let allowsTick = -1;
+let allowsSettings;
+let allowsCache = Object.create(null);
+
 function allows(label) {
-    return runs(tierOf(label));
+    const settings = typeof Memory !== "undefined" ? Memory.settings : undefined;
+    if (allowsTick !== Game.time || allowsSettings !== settings) {
+        allowsTick = Game.time; allowsSettings = settings; allowsCache = Object.create(null);
+    }
+    const hit = allowsCache[label];
+    if (hit !== undefined) return hit;
+    return (allowsCache[label] = runs(tierOf(label)));
 }
 
 // full band: cpu.boost speeds an interval up (divides it) or grows a budget.
@@ -125,6 +138,7 @@ function skippedNow() {
 // Tests start each case from a clean heap.
 function reset() {
     current = null; bandTick = -1; skipped = {}; skippedTick = -1;
+    allowsTick = -1; allowsCache = Object.create(null);
 }
 
 module.exports = { band, level, runs, tierOf, allows, scaled, skip, skippedNow, reset, BANDS };

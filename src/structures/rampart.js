@@ -11,7 +11,9 @@ const rampartGates = require("../utils/rampartGates");
 // definition of utils/hostiles, Invader included) or CLAIM (it could take the controller):
 // closing is immediate, and a handful of intents (~0.2 CPU each) at most.
 const SWEEP_TICKS = 60;
+const QUIET_TICKS = 5;
 const swept = {};
+const verified = {}; // room name -> tick of the last full pass that left every gate closed
 
 function roomState(room) {
     let allies = 0;
@@ -33,6 +35,11 @@ var rampart = {
     runRoom: function (room) {
         const { allies, threat } = roomState(room);
         const open = allies > 0 && !threat;
+        // Quiet room (nobody to let in, gates were closed on the last full pass): ensure() and the
+        // gate verification only re-run every QUIET_TICKS. Any ally/threat or open/close change
+        // takes the full pass the same tick.
+        const was = verified[room.name];
+        if (!open && !allies && !threat && was !== undefined && Game.time >= was && Game.time - was < QUIET_TICKS) return;
         const info = rampartGates.ensure(room);
 
         const start = Game.cpu.getUsed();
@@ -61,11 +68,14 @@ var rampart = {
             swept[room.name] = Game.time;
         }
         if (toggled) cpuMeter.record("spans", "rampart.toggle", Game.cpu.getUsed() - start);
+        if (open || allies || threat) delete verified[room.name];
+        else verified[room.name] = Game.time;
     },
 };
 
 rampart.resetSweep = function () {
     Object.keys(swept).forEach((name) => { delete swept[name]; });
+    Object.keys(verified).forEach((name) => { delete verified[name]; });
 };
 
 module.exports = rampart;

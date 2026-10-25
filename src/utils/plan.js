@@ -5,19 +5,19 @@
 const planStore = require("./planStore");
 
 // The plan is a flat array; scanning it per structure per tick is O(n*m). Index
-// it by "x:y" once per tick (rebuilding when the plan array identity changes).
-let indexTick = -1;
-let indexes = {};
+// it by "x:y" and keep the index in the heap across ticks, rebuilding only when
+// the plan array identity or length changes (planStore hands out the same heap
+// array until the plan is replaced; growth is a push). A room whose plan is gone
+// drops its entry, so the heap holds one index per planned room.
+const indexes = {};
 
 function planIndex(roomName) {
     const plan = planStore.getPlan(roomName);
-    if (!plan) return null;
-    const buildings = plan.buildings;
-
-    if (indexTick !== Game.time) {
-        indexTick = Game.time;
-        indexes = {};
+    if (!plan) {
+        delete indexes[roomName];
+        return null;
     }
+    const buildings = plan.buildings;
 
     let entry = indexes[roomName];
     if (!entry || entry.src !== buildings || entry.len !== buildings.length) {

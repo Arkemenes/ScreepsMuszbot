@@ -14,7 +14,8 @@ module.exports = function (project, assert) {
             spare: lab("spare"),
         };
         const room = { name: "LabRoom" };
-        global.Memory = { settings: {}, rooms: { LabRoom: { labReaction: { a: "H", b: "O", product: "OH", input1: "in1", input2: "in2", output: "out" } } } };
+        // these cases pin the exact per-tick classification: sampling (ARK-289) is covered in smallCpuCases
+        global.Memory = { settings: { labReport: { sampleTicks: 1 } }, rooms: { LabRoom: { labReaction: { a: "H", b: "O", product: "OH", input1: "in1", input2: "in2", output: "out" } } } };
         global.Game = Object.assign({}, saved.game, { time: 7000, myRooms: [room], getObjectById: (id) => labs[id] || null });
         cache.structuresByType = (r, type) => (type === STRUCTURE_LAB ? Object.values(labs) : []);
         delete require.cache[require.resolve(src("labReport"))];
@@ -85,13 +86,13 @@ module.exports = function (project, assert) {
         let ev = labReport.evidence("LabRoom");
         assert(ev.status === "insufficient" && /coverage/.test(ev.reasons[0]),
             "0155 representative coverage: far from 48h observed, the evidence is insufficient (got " + JSON.stringify(ev) + ")");
-        Memory.settings.labReport = { requiredMs: 20000, minConfirmedShare: 0.5 };
+        Memory.settings.labReport = { sampleTicks: 1, requiredMs: 20000, minConfirmedShare: 0.5 };
         ev = labReport.evidence("LabRoom");
         assert(ev.status === "bounded" && Math.abs(ev.confirmedShare - 2 / 3) < 1e-9,
             "0155 representative coverage: enough observed time and confirmed share make the evidence bounded");
-        Memory.settings.labReport = { requiredMs: 20000, minConfirmedShare: 0.95 };
+        Memory.settings.labReport = { sampleTicks: 1, requiredMs: 20000, minConfirmedShare: 0.95 };
         assert(labReport.evidence("LabRoom").status === "insufficient", "0157 output quality histories: too many unconfirmed reactions keep the gate closed");
-        delete Memory.settings.labReport;
+        Memory.settings.labReport = { sampleTicks: 1 };
         room.controller = { level: 7, my: true };
         Game.time++; ms += 3000; labReport.observe();
         lc = Memory.labReport.LabRoom;

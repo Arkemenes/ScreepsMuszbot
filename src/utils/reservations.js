@@ -11,6 +11,8 @@
 // Claims live in `creep.memory.loadTarget`; the ledger is rebuilt each tick
 // from the live creeps, so a dead or re-tasked creep drops out on its own.
 
+const census = require("./census");
+
 // roles that exist to feed spawn / extensions
 const ECONOMY_PICKERS = { hauler: true, bootstrap: true };
 
@@ -21,6 +23,13 @@ const ECONOMY_PICKERS = { hauler: true, bootstrap: true };
 // to already be full.
 const TOP_PICKERS = { pioneer: true };
 
+// The only roles that ever write a claim (memory.loadTarget / deliverTarget are set nowhere
+// but claim() / claimDeliver() below), so the ledgers are rebuilt from their census lists
+// instead of a walk over every creep. helper runs builder, pioneer also runs bootstrap and a
+// legacy harvester is folded into hauler when it runs - all of those are in the lists.
+const LOAD_CLAIMANTS = ["hauler", "harvester", "bootstrap", "builder", "helper", "pioneer", "upgrader"];
+const DELIVER_CLAIMANTS = ["hauler", "harvester"];
+
 let tick = -1;
 let byTarget = {};
 
@@ -28,13 +37,16 @@ function rebuild() {
     if (tick === Game.time) return;
     tick = Game.time;
     byTarget = {};
-    for (const name in Game.creeps) {
-        const c = Game.creeps[name];
-        const id = c.memory.loadTarget;
-        if (!id) continue;
-        // a creep with nothing left to carry isn't really contending
-        if (c.store.getFreeCapacity(RESOURCE_ENERGY) === 0) continue;
-        (byTarget[id] || (byTarget[id] = [])).push(c);
+    for (let r = 0; r < LOAD_CLAIMANTS.length; r++) {
+        const creeps = census.all(LOAD_CLAIMANTS[r]);
+        for (let i = 0; i < creeps.length; i++) {
+            const c = creeps[i];
+            const id = c.memory.loadTarget;
+            if (!id) continue;
+            // a creep with nothing left to carry isn't really contending
+            if (c.store.getFreeCapacity(RESOURCE_ENERGY) === 0) continue;
+            (byTarget[id] || (byTarget[id] = [])).push(c);
+        }
     }
 }
 
@@ -162,13 +174,16 @@ function rebuildDeliver() {
     if (deliverTick === Game.time) return;
     deliverTick = Game.time;
     byDeliverTarget = {};
-    for (const name in Game.creeps) {
-        const c = Game.creeps[name];
-        const id = c.memory.deliverTarget;
-        if (!id) continue;
-        // nothing carried means nothing to deliver - not really contending
-        if (c.store.getUsedCapacity(RESOURCE_ENERGY) === 0) continue;
-        (byDeliverTarget[id] || (byDeliverTarget[id] = [])).push(c);
+    for (let r = 0; r < DELIVER_CLAIMANTS.length; r++) {
+        const creeps = census.all(DELIVER_CLAIMANTS[r]);
+        for (let i = 0; i < creeps.length; i++) {
+            const c = creeps[i];
+            const id = c.memory.deliverTarget;
+            if (!id) continue;
+            // nothing carried means nothing to deliver - not really contending
+            if (c.store.getUsedCapacity(RESOURCE_ENERGY) === 0) continue;
+            (byDeliverTarget[id] || (byDeliverTarget[id] = [])).push(c);
+        }
     }
 }
 

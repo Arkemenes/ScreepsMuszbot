@@ -206,7 +206,7 @@ function exportStats() {
     Memory.stats.memory.used = RawMemory.get().length;
 
     // ROADMAP 0154 T5: running experiments and how the last one ended (absent until the first)
-    const experiments = require("./experiments").stats();
+    const experiments = cpuMeter.span("stats.experiments", () => require("./experiments").stats());
     if (experiments) Memory.stats.experiments = experiments;
 
     // ROADMAP 0079: cpu.heap - only the 3 fields the dashboard actually
@@ -225,7 +225,7 @@ function exportStats() {
     // real server, but guarded the same way hauler.js already guards
     // Game.market.incomingTransactions (constitution §3).
     Memory.stats.market.credits = (Game.market && Game.market.credits) || 0;
-    Memory.stats.assets = resourceAssets();
+    Memory.stats.assets = cpuMeter.span("stats.assets", resourceAssets);
 
     // ROADMAP 0079 follow-up (2026-09-24): market.transactions/
     // terminalNetwork.transfers were "out of scope" because the bot never
@@ -233,12 +233,12 @@ function exportStats() {
     // that, so the "Mercado"/"Terminal Network" dashboard panels can be fed
     // for real now. Source is terminalOps' own event log, not Game.market,
     // so no extra guard is needed here.
-    recentTelemetry(previousNetwork, previousMarket);
+    cpuMeter.span("stats.telemetry", () => recentTelemetry(previousNetwork, previousMarket));
 
     // ROADMAP 0096: publish only liquid resources so the Grafana-facing
     // Memory snapshot stays sparse while the expensive calculation remains
     // heap-only in utils/market.js.
-    const marketSnapshot = market.snapshot();
+    const marketSnapshot = cpuMeter.span("stats.market", () => market.snapshot());
     if (marketSnapshot && marketSnapshot.resources) {
         const fairPrice = {};
         for (const resourceType in marketSnapshot.resources) {
@@ -283,27 +283,27 @@ function exportStats() {
             // ROADMAP 0079
             roomStats.totalEnergyAssets =
                 roomStats.storageEnergy + roomStats.terminalEnergy;
-            roomStats.hatcheryUptime = hatcheryUptime(room);
-            roomStats.avgBarrierHits = avgBarrierHits(room);
+            roomStats.hatcheryUptime = cpuMeter.span("stats.rooms.hatchery", () => hatcheryUptime(room));
+            roomStats.avgBarrierHits = cpuMeter.span("stats.rooms.barriers", () => avgBarrierHits(room));
             roomStats.minerals = minerals(room);
             roomStats.compoundsT3 = compoundsT3(room);
-            const economy = resourceTiers.getEconomySnapshot(room);
+            const economy = cpuMeter.span("stats.rooms.economy", () => resourceTiers.getEconomySnapshot(room));
             roomStats.economyState = economy.state;
             roomStats.economyReason = economy.reason;
             roomStats.criticalConsumers = economy.criticalConsumers;
             // Trailing modeled spend; quality and boosted effects are separate.
-            roomStats.energySpent = energyLedger.snapshot(roomName);
-            roomStats.energySpentQuality = energyLedger.snapshotInfo(roomName);
-            roomStats.terminalOperations = terminalOps.stats(roomName);
-            roomStats.energyBalancing = energyBalancing.stats(roomName);
+            roomStats.energySpent = cpuMeter.span("stats.rooms.ledger", () => energyLedger.snapshot(roomName));
+            roomStats.energySpentQuality = cpuMeter.span("stats.rooms.ledger", () => energyLedger.snapshotInfo(roomName));
+            roomStats.terminalOperations = cpuMeter.span("stats.rooms.terminalOps", () => terminalOps.stats(roomName));
+            roomStats.energyBalancing = cpuMeter.span("stats.rooms.balancing", () => energyBalancing.stats(roomName));
             // ROADMAP 0120: idle defenders by reason (empty object when none)
-            roomStats.defenderIdle = combat.idleDefenders(roomName);
+            roomStats.defenderIdle = cpuMeter.span("stats.rooms.defenders", () => combat.idleDefenders(roomName));
             // ROADMAP 0154-B: energyReport over its full window (heap samples, rounded here)
-            roomStats.energyReport = energyReport.summary(roomName);
-            roomStats.labReport = labReport.summary(roomName); // ROADMAP 0155
-            roomStats.terminalReport = require("./terminalReport").summary(roomName); // ROADMAP 0163
-            roomStats.extractorEconomics = require("./extractorEconomics").summary(roomName); // ROADMAP 0164
-            roomStats.boostBreakeven = require("./boostBreakeven").summary(room); // ROADMAP 0154 T4
+            roomStats.energyReport = cpuMeter.span("stats.rooms.energyReport", () => energyReport.summary(roomName));
+            roomStats.labReport = cpuMeter.span("stats.rooms.labReport", () => labReport.summary(roomName)); // ROADMAP 0155
+            roomStats.terminalReport = cpuMeter.span("stats.rooms.terminalReport", () => require("./terminalReport").summary(roomName)); // ROADMAP 0163
+            roomStats.extractorEconomics = cpuMeter.span("stats.rooms.extractor", () => require("./extractorEconomics").summary(roomName)); // ROADMAP 0164
+            roomStats.boostBreakeven = cpuMeter.span("stats.rooms.breakeven", () => require("./boostBreakeven").summary(room)); // ROADMAP 0154 T4
             // ROADMAP 0149: the executor's last plan and the last confirmed application
             const boostPlan = require("./boostExecutor").status(roomName);
             const applied = Memory.rooms[roomName] && Memory.rooms[roomName].boostApplied;
@@ -330,11 +330,13 @@ function exportStats() {
     Memory.stats.gcl.level = Game.gcl.level;
     // ROADMAP 0150: GPL and what the power spawns hold, for the processing decision
     if (Game.gpl) Memory.stats.gpl = { level: Game.gpl.level, progress: Game.gpl.progress, progressTotal: Game.gpl.progressTotal };
-    Memory.stats.power = require("./powerEconomics").summary();
-    // ROADMAP 0150 T8: managed operators (state, level, ttl) and the GPL levels still free
-    const operators = require("../powerCreeps/operator");
-    Memory.stats.power.freeLevels = operators.freeLevels();
-    Memory.stats.power.operators = Object.fromEntries(operators.status().map((o) => [o.name, { state: o.state || "", level: o.level, ttl: o.ttl }]));
+    cpuMeter.span("stats.power", () => {
+        Memory.stats.power = require("./powerEconomics").summary();
+        // ROADMAP 0150 T8: managed operators (state, level, ttl) and the GPL levels still free
+        const operators = require("../powerCreeps/operator");
+        Memory.stats.power.freeLevels = operators.freeLevels();
+        Memory.stats.power.operators = Object.fromEntries(operators.status().map((o) => [o.name, { state: o.state || "", level: o.level, ttl: o.ttl }]));
+    });
 
     // Collect CPU stats
     Memory.stats.cpu.bucket = Game.cpu.bucket;
@@ -346,8 +348,9 @@ function exportStats() {
     const meter = cpuMeter.snapshot() || previousMeter;
     if (meter) Memory.stats.cpu.meter = meter;
     // ROADMAP 0147/0156: decision-cache probes - share of calls that repeated the previous inputs
-    const probes = require("./probe").snapshot();
+    const probes = cpuMeter.span("stats.probes", () => require("./probe").snapshot());
     if (probes.names.length) Memory.stats.cpu.probes = Object.fromEntries(probes.names.map((p) => [p.name, { rate: p.rate, calls: p.calls }]));
 }
 
 module.exports = exportStats;
+module.exports.resourceAssets = resourceAssets;

@@ -1436,9 +1436,13 @@ try { hauler.run(hlb); } catch (e) { hThrew = e; }
 finally { haulerPhaseMeter.span = savedHaulerPhaseSpan; }
 assert(!hThrew, "hauler.run (full) does not throw" +
     (hThrew ? "\n      " + (hThrew.stack || hThrew) : ""));
-assert(["hauler.cover", "hauler.terminalJob", "hauler.pickDeliver"].every(
-    (key) => haulerPhases.filter((phase) => phase === key).length === 1),
-    "ARK-116: full hauler preserves its delivery flow while measuring cover, terminal and delivery once");
+// ARK-289: the trivial cover / terminalJob spans are gone (two getUsed calls per creep per tick for
+// a call that costs about the same); the delivery cascade is still measured exactly once
+assert(["hauler.pickDeliver"].every(
+    (key) => haulerPhases.filter((phase) => phase === key).length === 1) &&
+    !haulerPhases.includes("hauler.cover") && !haulerPhases.includes("hauler.terminalJob") &&
+    !haulerPhases.includes("hauler.bootstrapStorage"),
+    "ARK-116: full hauler preserves its delivery flow while measuring delivery once (cover, terminal and bootstrap no longer spans)");
 
 // partial load + nothing left to pick up -> must go deliver, not idle
 const storageStruct = Object.assign(new Structure(), {
@@ -19348,6 +19352,7 @@ function priceSamples(bid, ask, n, vol) {
 
 // ROADMAP 0124: usage stock and opportunistic market integration.
 require("./marketHistoryCases")(PROJECT, assert);
+require("./indexCpuCases")(PROJECT, assert);
 require("./terminalFuelCases")(PROJECT, assert);
 require("./stockPolicyCases")(PROJECT, assert);
 // ROADMAP 0128: offline lab strategy search, physical-model regressions.
@@ -19357,6 +19362,7 @@ require("./transitSafetyCases")(PROJECT, assert);
 require("./claimRouteCases")(PROJECT, assert);
 require("./claimDiagnosticsCases")(PROJECT, assert);
 require("./keeperTransitCases")(PROJECT, assert);
+require("./haulerCpuCases")(PROJECT, assert);
 require("./nativePathCases")(PROJECT, assert);
 require("./routingBudgetCases")(PROJECT, assert);
 require("./movementCpuCases")(PROJECT, assert);
@@ -19366,6 +19372,7 @@ assert(require(path.join(PROJECT, "src/utils/config")).defaults.listingPolicy.en
     "0153: listingPolicy is on by default (ARK-138, 2026-10-20)");
 require("./listingPolicyCases")(PROJECT, assert);
 require("./energyReportCases")(PROJECT, assert);
+require("./loopCpuCases")(PROJECT, assert);
 require("./readinessContextCases")(PROJECT, assert);
 require("./labReportCases")(PROJECT, assert);
 require("./builderDemandCases")(PROJECT, assert);
@@ -19374,6 +19381,7 @@ require("./experimentCases")(PROJECT, assert);
 require("./terminalReportCases")(PROJECT, assert);
 require("./extractorEconomicsCases")(PROJECT, assert);
 require("./boostBreakevenCases")(PROJECT, assert);
+require("./statsCpuCases")(PROJECT, assert);
 require("./boostExecutorCases")(PROJECT, assert);
 require("./powerEconomicsCases")(PROJECT, assert);
 require("./powerOperatorCases")(PROJECT, assert);
@@ -19382,6 +19390,7 @@ require("./listingReuseCases")(PROJECT, assert);
 require("./craftPurchaseCases")(PROJECT, assert);
 require("./craftRecoveryCases")(PROJECT, assert);
 require("./terminalIntentCases")(PROJECT, assert);
+require("./smallCpuCases")(PROJECT, assert);
 require("./terminalSendCases")(PROJECT, assert);
 require("./labPowerCases")(PROJECT, assert);
 require("./powerStatusCases")(PROJECT, assert);

@@ -193,8 +193,9 @@ function isDangerous(pos, room) {
 // enemy range) and returns true so the caller skips its normal job this tick.
 // Returns false when the creep is safe and free to work.
 function takeCover(creep) {
-    if (isArmed(creep)) return false;
+    // isDangerous first: it is a single Memory read in peacetime, isArmed scans the body
     if (!isDangerous(creep.pos, creep.room)) return false;
+    if (isArmed(creep)) return false;
 
     retreatToCover(creep, threats(creep.room));
     return true;

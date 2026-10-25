@@ -44,13 +44,40 @@ function record(group, key, used) {
     if (used > entry.max) entry.max = used;
 }
 
-// A value already summed over the tick (`calls` events costing `used` in total).
-function add(group, key, used, calls) {
+// A value already summed over the tick (`calls` events costing `used` in total). `max` is the
+// heaviest single event when the caller knows it (batch below); without it the sum stands in.
+function add(group, key, used, calls, max) {
     const slot = acc.groups[group] || (acc.groups[group] = {});
     const entry = slot[key] || (slot[key] = { cpu: 0, calls: 0, max: 0 });
     entry.cpu += used;
     entry.calls += calls;
-    if (used > entry.max) entry.max = used;
+    const top = max === undefined ? used : max;
+    if (top > entry.max) entry.max = top;
+}
+
+// Per-item metering for a loop: hit() sums into a local table, flush() folds it into the
+// meter in one add() per key. The result is what record() per item would have left (same
+// cpu, calls and per-call max), without touching the window accumulators every item.
+function batch() {
+    const sums = {};
+    return {
+        hit(group, key, used) {
+            const slot = sums[group] || (sums[group] = {});
+            const entry = slot[key] || (slot[key] = { cpu: 0, calls: 0, max: 0 });
+            entry.cpu += used;
+            entry.calls++;
+            if (used > entry.max) entry.max = used;
+        },
+        flush() {
+            for (const group in sums) {
+                for (const key in sums[group]) {
+                    const e = sums[group][key];
+                    add(group, key, e.cpu, e.calls, e.max);
+                }
+                delete sums[group];
+            }
+        },
+    };
 }
 
 // Measure `fn` as span `key` and hand back its result; an exception still counts
@@ -143,5 +170,5 @@ function setFns(rows, ticks) {
     if (published) published.fns = fns;
 }
 
-module.exports = { record, add, span, endTick, snapshot, live, reset, drop, setFns, GROUPS,
+module.exports = { record, add, batch, span, endTick, snapshot, live, reset, drop, setFns, GROUPS,
     beginTick: accounting.begin, accounting: accounting.snapshot, accountingRange: accounting.range };

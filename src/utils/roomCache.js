@@ -82,17 +82,22 @@ function mySpawns(room) {
     return s.mySpawns;
 }
 
-// Structures of a given type, derived from the cached full list.
+// Structures of a given type, derived from the cached full list. The first call per
+// room per tick buckets the whole list by type in one pass (it used to filter the full
+// list once per type asked: ~25 scans a tick). The buckets are shared - callers must
+// not push/sort/splice them (concat/filter/map/find copy or only read).
 function structuresByType(room, structureType) {
     const s = slot(room);
-    const byType = s.byType || (s.byType = {});
-    if (!byType[structureType]) {
-        byType[structureType] = _.filter(
-            structures(room),
-            (st) => st.structureType === structureType
-        );
+    if (!s.byType) {
+        const byType = (s.byType = {});
+        const all = structures(room);
+        for (let i = 0; i < all.length; i++) {
+            const type = all[i].structureType;
+            (byType[type] || (byType[type] = [])).push(all[i]);
+        }
     }
-    return byType[structureType];
+    // a miss gets a fresh array, so a stray in-place edit never reaches another caller
+    return s.byType[structureType] || [];
 }
 
 // Energy sources of the room, one find per tick.
