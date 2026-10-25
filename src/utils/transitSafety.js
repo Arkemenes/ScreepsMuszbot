@@ -58,29 +58,51 @@ function roomPlayer(roomName) {
     return mem.owner || (mem.reservation && mem.reservation.username) || null;
 }
 
-// Snapshot for callers that test many rooms in one pass (a graph search).
+// The avoid set (manual + learned) is asked for by every moveToRoom call and per room by the
+// graph search, so it is derived once per tick. The snapshot is reused only while its inputs
+// are the very ones it was built from: same tick, same learned list, same manual list contents.
+let avoidSnapshot = null;
+
+function sameItems(copy, list) {
+    if (!copy || !Array.isArray(list)) return !copy && !Array.isArray(list);
+    if (copy.length !== list.length) return false;
+    for (let i = 0; i < copy.length; i++) if (copy[i] !== list[i]) return false;
+    return true;
+}
+
+function avoidSet() {
+    const raw = config.get("routing.avoidPlayers", []);
+    const learned = learnedPlayers();
+    const s = avoidSnapshot;
+    if (s && s.tick === Game.time && s.learned === learned && sameItems(s.items, raw)) return s;
+    const manual = Array.isArray(raw) ? raw.filter((name) => typeof name === "string" && name) : [];
+    const blocked = manual.concat(learned);
+    avoidSnapshot = { tick: Game.time, items: Array.isArray(raw) ? raw.slice() : null, learned, blocked,
+        json: JSON.stringify(Array.from(new Set(blocked)).sort()) };
+    return avoidSnapshot;
+}
+
+// Snapshot for callers that test many rooms in one pass (a graph search). Shared: never mutate.
 function blockedPlayers() {
-    return manualPlayers().concat(learnedPlayers());
+    return avoidSet().blocked;
 }
 
 function isBlockedRoom(roomName, blocked) {
     const player = roomPlayer(roomName);
     if (!player) return false;
-    return blocked ? blocked.includes(player)
-        : manualPlayers().includes(player) || learnedPlayers().includes(player);
+    return (blocked || avoidSet().blocked).includes(player);
 }
 
 // Cached native paths must be discarded even when only ownership changes.
 function policyKey() {
     if (epoch === undefined) epoch = Game.time;
-    return epoch + ":" + territoryVersion + ":" +
-        JSON.stringify(Array.from(new Set(manualPlayers().concat(learnedPlayers()))).sort());
+    return epoch + ":" + territoryVersion + ":" + avoidSet().json;
 }
 
 function restrictionKey() {
     // Unrelated observer intel must not invalidate every traveler's route.
     if (epoch === undefined) epoch = Game.time;
-    return epoch + ":" + JSON.stringify(Array.from(new Set(manualPlayers().concat(learnedPlayers()))).sort());
+    return epoch + ":" + avoidSet().json;
 }
 
 function observeRoom(room) {
@@ -166,6 +188,7 @@ function reset() {
     territories = new Map();
     territoryVersion = 0;
     epoch = undefined;
+    avoidSnapshot = null;
     invalidateLearnedPlayers();
 }
 

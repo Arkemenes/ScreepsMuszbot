@@ -23,6 +23,33 @@ function claimRoomSend(roomName) {
     return true;
 }
 
+// Non-consuming look at the claim: a second collector in the room returns before it
+// builds any candidate list.
+function roomClaimed(roomName) {
+    return sendClaimTick === Game.time && claimedRooms[roomName] === true;
+}
+
+// Tick of each collector's last successful send, heap only (a reset just reads as
+// "never sent", which flushes once).
+const lastSendById = {};
+
+function flushDue(link) {
+    const last = lastSendById[link.id];
+    if (last === undefined || last > Game.time) return true;
+    // link.flushTicks (default 20): a collector below link.sendMin still empties after this long
+    return Game.time - last >= config.get("link.flushTicks", 20);
+}
+
+// A collector below link.sendMin sends anyway when the receiving side cannot wait: the
+// controller is about to downgrade, the storage sits at its reserve floor, or the room
+// economy is critical (the candidate list that follows only holds links below the receive
+// fill ratio).
+function receivingUrgent(room) {
+    if (resourceTiers.controllerCritical(room)) return true;
+    if (room.storage && !resourceTiers.aboveReserve(room)) return true;
+    return resourceTiers.getEconomyState(room) === "critical";
+}
+
 // Split the non-collector links into "the one near the controller" (range 3,
 // same geometric pattern utils/energy.js's receivingLink() already uses) and
 // "everything else" - the base/storage link. With more than 2 non-collector
@@ -86,27 +113,36 @@ function pickTarget(nonCollectorLinks, room) {
 var link = {
     /** @param {Structure} link **/
     run: function (link) {
+        if (!link.isCollector()) return;
+        const energy = link.store["energy"];
+        if (energy < 50 || link.cooldown !== 0) return;
+        const roomName = link.room.name;
+        // one send per room per tick: the loser of the claim skips the candidate scan too
+        if (roomClaimed(roomName)) return;
+        // link.sendMin (default 400): smaller loads wait for the flush, each send is a 0.2 CPU intent
         if (
-            link.isCollector() &&
-            link.store["energy"] >= 50 &&
-            link.cooldown === 0 &&
-            structureActive.isActive(link)
+            energy < config.get("link.sendMin", 400) &&
+            !flushDue(link) &&
+            !receivingUrgent(link.room)
         ) {
+            return;
+        }
+        if (structureActive.isActive(link)) {
             // ROADMAP: don't burn the collector's cooldown topping off a
             // non-collector link that's already nearly full - only consider
             // one below the configured fill ratio, not merely "has any free
             // capacity at all" (a 799/800 link used to still qualify).
             const receiveFillRatio = config.get("logistics.linkReceiveFillRatio", 0.95);
-            let nonCollectorLinks = _.filter(
-                roomCache.structures(link.room),
+            const nonCollectorLinks = _.filter(
+                roomCache.structuresByType(link.room, STRUCTURE_LINK),
                 (s) => {
-                    if (s.structureType != STRUCTURE_LINK || s.isCollector()) return false;
+                    if (s.isCollector()) return false;
                     const capacity = s.store.getCapacity(RESOURCE_ENERGY);
                     if (!capacity || s.store.getFreeCapacity(RESOURCE_ENERGY) <= 0) return false;
                     return s.store[RESOURCE_ENERGY] / capacity < receiveFillRatio;
                 }
             );
-            let target = pickTarget(nonCollectorLinks, link.room);
+            const target = pickTarget(nonCollectorLinks, link.room);
 
             if (target) {
                 // The engine rejects transferEnergy() with ERR_FULL when the
@@ -121,8 +157,10 @@ var link = {
                     link.store[RESOURCE_ENERGY],
                     target.store.getFreeCapacity(RESOURCE_ENERGY)
                 );
-                if (transferAmount > 0 && claimRoomSend(link.room.name)) {
-                    link.transferEnergy(target, transferAmount);
+                if (transferAmount > 0 && claimRoomSend(roomName)) {
+                    if (link.transferEnergy(target, transferAmount) === OK) {
+                        lastSendById[link.id] = Game.time;
+                    }
                 }
             }
         }

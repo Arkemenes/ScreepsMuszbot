@@ -5200,7 +5200,7 @@ findMap[FIND_HOSTILE_CREEPS] = [];
 
             let transferredTo = null;
             collector.transferEnergy = (t) => { transferredTo = t && t.id; return OK; };
-            collector.store = store(200, 800);
+            collector.store = store(400, 800); // link.sendMin: these scenarios pick the target, not the batching
 
             collector.room = Object.assign(new Room("LinkRoom"), {
                 controller: linkController, storage,
@@ -19372,6 +19372,7 @@ assert(require(path.join(PROJECT, "src/utils/config")).defaults.listingPolicy.en
     "0153: listingPolicy is on by default (ARK-138, 2026-10-20)");
 require("./listingPolicyCases")(PROJECT, assert);
 require("./energyReportCases")(PROJECT, assert);
+require("./minerNapCases")(PROJECT, assert);
 require("./loopCpuCases")(PROJECT, assert);
 require("./readinessContextCases")(PROJECT, assert);
 require("./labReportCases")(PROJECT, assert);
@@ -19381,6 +19382,7 @@ require("./experimentCases")(PROJECT, assert);
 require("./terminalReportCases")(PROJECT, assert);
 require("./extractorEconomicsCases")(PROJECT, assert);
 require("./boostBreakevenCases")(PROJECT, assert);
+require("./linkBatchCases")(PROJECT, assert);
 require("./statsCpuCases")(PROJECT, assert);
 require("./boostExecutorCases")(PROJECT, assert);
 require("./powerEconomicsCases")(PROJECT, assert);
@@ -19399,6 +19401,7 @@ require("./economyCoordinationCpuCases")(PROJECT, assert);
 require("./economyScaleCases")(PROJECT, assert);
 require("./swingReferenceCpuCases")(PROJECT, assert);
 require("./equivalenceCases")(PROJECT, assert);
+require("./spawnVerdictCases")(PROJECT, assert);
 require("./memoryCleanupCases")(PROJECT, assert);
 require("./steadyStateCases")(PROJECT, assert);
 require("./idleRepickCases")(PROJECT, assert);
@@ -19415,6 +19418,7 @@ require("./boostConfirmationCases")(PROJECT, assert);
 require("./bootstrapStorageCases")(PROJECT, assert);
 require("./roomVisualCases")(PROJECT, assert);
 require("./terminalMessengerCases")(PROJECT, assert);
+require("./routingSetupCases")(PROJECT, assert);
 require("./terminalRelayExecutionCases")(PROJECT, assert);
 require("./helperCases")(PROJECT, assert);
 require("./deadEndBorderCases")(PROJECT, assert);

@@ -596,8 +596,14 @@ var miner = {
         // would just spill on the ground and decay away for nothing
         // `near` (top of run): cached neighbour ids, the native call scanned every structure
         // of the room, once per miner per tick (~1800 inRangeTo/tick in the profile)
-        const targets = cpuMeter.span("miner.nearbyTargets", () => nearbyTargets(near));
-        if (hasDepositTarget(targets)) {
+        // ARK-289: no span around this - a loop over 1-3 neighbours cost less than its own
+        // two getUsed calls (miner.distribute stays the dashboard number)
+        const targets = nearbyTargets(near);
+        const canDeposit = hasDepositTarget(targets);
+        // ARK-289: a dry source can't be harvested - on its seat (always next to the source)
+        // the call would only fail, so it's skipped; off the seat it still walks
+        const dryOnSeat = !!source && source.energy === 0 && creep.memory.onContainer && !!creep.memory.seat;
+        if (canDeposit && !dryOnSeat) {
             if (creep.harvest(source) === ERR_NOT_IN_RANGE && !seekingSeat) {
                 creep.memory.onContainer = false;
                 creep.moveTo(source, { reusePath: 5 });
@@ -619,6 +625,20 @@ var miner = {
                     creep.memory.sleepUntil =
                         Game.time + Math.min(source.ticksToRegeneration, config.get("miner.sleepMaxTicks", 50));
                 }
+            }
+        }
+        // ARK-289: the output is completely blocked (container full, no link room, no tower
+        // to feed) - harvest is already withheld above and nothing can move onward, so nap a
+        // few ticks instead of re-running the checks. Never when the source could no longer
+        // be drained before it regenerates; a miner without a container keeps mining (the
+        // overflow drops for a hauler). miner.blockedNapTicks: default 5, 0 turns it off.
+        const blockedNap = config.get("miner.blockedNapTicks", 5);
+        if (blockedNap > 0 && source && !seekingSeat && !canDeposit && !creep.memory.sleepUntil) {
+            const regen = source.ticksToRegeneration;
+            const known = typeof regen === "number";
+            const nap = known ? Math.min(blockedNap, regen - 1) : blockedNap;
+            if (nap >= 1 && (!known || source.energy <= harvestPerTick(creep) * (regen - nap))) {
+                creep.memory.sleepUntil = Game.time + nap;
             }
         }
     },

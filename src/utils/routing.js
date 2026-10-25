@@ -327,6 +327,50 @@ function routingStructureMatrix(room, roadCost) {
     return matrix;
 }
 
+function carryPartCapacity() {
+    return typeof CREEP_PART_MAX_ENERGY === "number" ? CREEP_PART_MAX_ENERGY : 50;
+}
+
+// ARK-289: a creep's costs only change with its active parts (its hits) and the number of
+// loaded carry parts, yet moveToRoom asked for them on every call, twice. Kept in the heap per
+// creep id, keyed by body length + hits, then by the load bucket; the unit tests pin the result
+// to bodyTravelCosts. A creep without id/hits (a fixture) is computed directly.
+const creepCosts = new Map();
+let creepCostsCleanupTick = -1;
+
+function creepTravelCosts(creep, carriedAmount) {
+    if (!creep.id || !Array.isArray(creep.body) || !Number.isFinite(creep.hits)) {
+        return bodyTravelCosts(creep.body, carriedAmount);
+    }
+    if (Game.time < creepCostsCleanupTick || Game.time - creepCostsCleanupTick >= 100) {
+        for (const [id, entry] of creepCosts) {
+            if (Game.time < entry.tick || Game.time - entry.tick > 1500) creepCosts.delete(id);
+        }
+        creepCostsCleanupTick = Game.time;
+    }
+    const sig = creep.body.length + ":" + creep.hits;
+    let entry = creepCosts.get(creep.id);
+    if (!entry || entry.sig !== sig) {
+        entry = { sig, tick: Game.time, byLoad: new Map() };
+        creepCosts.set(creep.id, entry);
+    }
+    entry.tick = Game.time;
+    const load = Math.ceil(Math.max(0, Number(carriedAmount) || 0) / carryPartCapacity());
+    if (!entry.byLoad.has(load)) entry.byLoad.set(load, bodyTravelCosts(creep.body, carriedAmount));
+    return entry.byLoad.get(load);
+}
+
+function usedCapacity(creep) {
+    return creep.store && creep.store.getUsedCapacity ? creep.store.getUsedCapacity() : 0;
+}
+
+// Costs for a callback: the ones moveToRoom already resolved (opts.bodyCosts, possibly null
+// for a body with no MOVE), else computed from opts.body.
+function callbackCosts(opts) {
+    const costs = opts.bodyCosts !== undefined ? opts.bodyCosts : bodyTravelCosts(opts.body, opts.carriedAmount);
+    return costs || { roadCost: 1 };
+}
+
 function bodyTravelCosts(body, carriedAmount) {
     if (!Array.isArray(body) || !body.length) return null;
     const isActive = (part) =>
@@ -342,9 +386,7 @@ function bodyTravelCosts(body, carriedAmount) {
         isActive(part) && typeOf(part) === CARRY
     ).length;
     const amount = Math.max(0, Number(carriedAmount) || 0);
-    const carryCapacity = typeof CREEP_PART_MAX_ENERGY === "number"
-        ? CREEP_PART_MAX_ENERGY
-        : 50;
+    const carryCapacity = carryPartCapacity();
     const loadedCarryParts = Math.min(carryParts, Math.ceil(amount / carryCapacity));
     const otherParts = activeParts - moveParts - carryParts + loadedCarryParts;
     const ticksPerTile = (fatiguePerPart) =>
@@ -645,7 +687,7 @@ function incrementalRoute(creep, toRoomName, routeOpts) {
 function routeCostCallback(route, currentRoomName, toRoomName, opts) {
     opts = opts || {};
     const avoid = opts.avoid || [];
-    const costs = bodyTravelCosts(opts.body, opts.carriedAmount) || { roadCost: 1 };
+    const costs = callbackCosts(opts);
     const allowed = new Set([currentRoomName, toRoomName]);
     if (route) {
         for (const step of route) {
@@ -711,7 +753,7 @@ function routeCostCallback(route, currentRoomName, toRoomName, opts) {
 function avoidCostCallback(avoid, opts) {
     opts = opts || {};
     avoid = avoid || [];
-    const costs = bodyTravelCosts(opts.body, opts.carriedAmount) || { roadCost: 1 };
+    const costs = callbackCosts(opts);
     return (roomName, matrix) => {
         // ROADMAP 0193: the room the creep stands in is never walled off - every mark
         // below means "do not enter", and blocking the start tile left a retreating
@@ -731,7 +773,7 @@ function avoidCostCallback(avoid, opts) {
 
 function hopCostCallback(currentRoomName, targetRoomName, opts) {
     opts = opts || {};
-    const costs = bodyTravelCosts(opts.body, opts.carriedAmount) || { roadCost: 1 };
+    const costs = callbackCosts(opts);
     return (roomName, matrix) => {
         // ROADMAP 0193: never wall off the room the creep stands in (see avoidCostCallback)
         if (roomName === currentRoomName) return travelMatrix(roomName, costs.roadCost, opts, matrix);
@@ -1331,15 +1373,13 @@ function moveToRoom(creep, toRoomName, opts) {
         const cachedDest = creep.memory._move && creep.memory._move.dest;
         const cachedRoom = cachedDest && (cachedDest.roomName || cachedDest.room);
         if (cachedRoom && cachedRoom !== nextRoom) delete creep.memory._move;
-        const costs = bodyTravelCosts(
-            creep.body,
-            creep.store && creep.store.getUsedCapacity ? creep.store.getUsedCapacity() : 0
-        ) || { roadCost: 1, plainCost: 1, swampCost: 5 };
+        const carried = usedCapacity(creep);
+        const bodyCosts = creepTravelCosts(creep, carried);
+        const costs = bodyCosts || { roadCost: 1, plainCost: 1, swampCost: 5 };
         const hopOpts = Object.assign({}, opts, {
             body: creep.body,
-            carriedAmount: creep.store && creep.store.getUsedCapacity
-                ? creep.store.getUsedCapacity()
-                : 0,
+            carriedAmount: carried,
+            bodyCosts,
         });
         const entry = validatedEntry(creep, nextRoom);
         const targetPos = entry || hopEntryPosition(creep.room.name, nextRoom);
@@ -1505,11 +1545,11 @@ function moveToRoom(creep, toRoomName, opts) {
         creep.memory._routeAvoidSeenLen = avoid.length;
     }
 
-    const routeOpts = Object.assign({}, opts, { avoid, body: creep.body, currentRoomName: creep.room.name });
-    const costs = bodyTravelCosts(
-        creep.body,
-        creep.store && creep.store.getUsedCapacity ? creep.store.getUsedCapacity() : 0
-    ) || { roadCost: 1, plainCost: 1, swampCost: 5 };
+    // routeOpts keeps the callers' own carriedAmount (none for a plain role), so the callbacks'
+    // costs are resolved for that load; the move options below use the creep's real load.
+    const routeOpts = Object.assign({}, opts, { avoid, body: creep.body, currentRoomName: creep.room.name,
+        bodyCosts: creepTravelCosts(creep, opts.carriedAmount) });
+    const costs = creepTravelCosts(creep, usedCapacity(creep)) || { roadCost: 1, plainCost: 1, swampCost: 5 };
 
     // ROADMAP 0064 same-day follow-up, second root cause: a validated real
     // route takes over from findRoute() entirely while it lasts - it's a

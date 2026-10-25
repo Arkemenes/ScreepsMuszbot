@@ -689,19 +689,37 @@ function coverWithHelpers(room, wanted) {
 // costs ~0.3 CPU per room and was redone every tick (profile 2026-10-02: ~1 CPU/tick for
 // 3 rooms). The result is kept needs.cacheTicks ticks (0/1 = every tick, as before). A
 // room under attack is never served from the cache: defenders must follow the threat.
+// A recompute that yields the same headcount keeps the previous object, so identity
+// (rooms/spawning.js's idle verdict compares it) means "nothing changed".
+function sameNeeds(a, b) {
+    let count = 0;
+    for (const key in a) {
+        if (a[key] !== b[key]) return false;
+        count++;
+    }
+    for (const key in b) count--;
+    return count === 0;
+}
+
+// Ticks a computed headcount (and anything derived from it) stays valid; 1 = every tick.
+function cacheTicks() {
+    return Number(require("../utils/cpuTier").scaled("needs.cacheTicks", 5)) || 1;
+}
+
 function roomNeeds(room) {
     if (builtTick !== Game.time) {
         builtTick = Game.time;
         cache = {};
     }
     if (cache[room.name]) return cache[room.name];
-    const ttl = Number(require("../utils/cpuTier").scaled("needs.cacheTicks", 5)) || 1;
+    const ttl = cacheTicks();
     const mem = Memory.rooms && Memory.rooms[room.name];
     const hit = heapNeeds[room.name];
     if (hit && ttl > 1 && Game.time >= hit.tick && Game.time - hit.tick < ttl && !(mem && mem.defenseActive)) {
         return (cache[room.name] = hit.value);
     }
-    const value = cpuMeter.span("needs.compute", () => compute(room));
+    const computed = cpuMeter.span("needs.compute", () => compute(room));
+    const value = hit && sameNeeds(hit.value, computed) ? hit.value : computed;
     heapNeeds[room.name] = { tick: Game.time, value };
     return (cache[room.name] = value);
 }
@@ -712,4 +730,4 @@ function invalidate(roomName) {
     delete cache[roomName];
 }
 
-module.exports = { roomNeeds, pressuredOutputHaulerFloor, invalidate, mineralHaulerMarginal, mineralOperationActive, coverWithHelpers };
+module.exports = { roomNeeds, cacheTicks, pressuredOutputHaulerFloor, invalidate, mineralHaulerMarginal, mineralOperationActive, coverWithHelpers };

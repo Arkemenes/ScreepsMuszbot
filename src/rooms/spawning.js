@@ -1,10 +1,11 @@
 let creepLogic = require("../roles");
 let raiding = require("./raiding");
 const census = require("../utils/census");
+const cpuMeter = require("../utils/cpuMeter");
 const config = require("../utils/config");
 const energyLedger = require("../utils/energyLedger");
 const roomCache = require("../utils/roomCache");
-const { roomNeeds } = require("./needs");
+const { roomNeeds, cacheTicks } = require("./needs");
 
 // Priority order of the non-critical tier: whatever order the roles are
 // declared in roles/index.js (bootstrap, defender, miner, hauler, upgrader,
@@ -24,17 +25,33 @@ function bodyCost(body) {
     return _.sum(body, (part) => BODYPART_COST[part.type]);
 }
 
+// Fill order per (room, anchor), heap: ids in the order they were sorted plus the sorted
+// index permutation. Reused while the room's spawn/extension ids are exactly the same, so
+// the per-extension getRangeTo and the sort run once per layout change, not once per tick.
+const fillOrders = {};
+
 function energyStructuresForSpawn(room, spawn) {
     const anchor = room.storage && room.storage.pos
         ? room.storage.pos
         : spawn.pos;
-    return roomCache
+    const members = roomCache
         .myStructures(room)
         .filter(
             (structure) =>
                 structure.structureType === STRUCTURE_SPAWN ||
                 structure.structureType === STRUCTURE_EXTENSION
-        )
+        );
+    const key = room.name + "@" + anchor.x + "," + anchor.y;
+    const known = fillOrders[key];
+    if (known && known.ids.length === members.length) {
+        let same = true;
+        for (let i = 0; i < members.length; i++) {
+            const id = members[i].id;
+            if (id === undefined || id !== known.ids[i]) { same = false; break; }
+        }
+        if (same) return known.order.map((i) => members[i]);
+    }
+    const sorted = members
         .map((structure, index) => ({
             structure,
             index,
@@ -43,8 +60,12 @@ function energyStructuresForSpawn(room, spawn) {
         .sort(
             (left, right) =>
                 left.distance - right.distance || left.index - right.index
-        )
-        .map((entry) => entry.structure);
+        );
+    fillOrders[key] = {
+        ids: members.map((structure) => structure.id),
+        order: sorted.map((entry) => entry.index),
+    };
+    return sorted.map((entry) => entry.structure);
 }
 
 // ROADMAP 0191: a helper (rooms/helping.js) next to an idle spawn of the room it works
@@ -133,15 +154,56 @@ function renewIdleSpawns(room, spawns, totalSpawns) {
 // never skipped: it is waiting for energy and is re-checked every tick, as before.
 const idleVerdict = {};
 
-function spawnCreeps(room) {
-    const allSpawns = roomCache.mySpawns(room);
-    if (!allSpawns.length) return;
+// Looters and helpers ask empire-wide questions (loot missions, helper assignments over every
+// visible room) to answer "does this room want one?", and the answer is "no" nearly always.
+// A "no" is kept per room (heap) for needs.cacheTicks ticks (10 by default, 1 = every tick):
+// a looter/helper demand change may lag that long. It is dropped at once when a loot mission
+// appears or goes (the count is part of the signature), when the room's needs object is
+// replaced (console override / any changed headcount) and while the room is under attack. A
+// "yes" is never kept - the role's own spawn() decides, as before.
+const noDemand = {};
 
-    let spawns = allSpawns.filter((s) => !s.spawning);
-    if (!spawns.length) return;
+function lootSignature() {
+    let missions = Memory.lootTarget ? 1 : 0;
+    for (const id in Memory.lootTargets) missions++;
+    return missions;
+}
 
-    spawns = renewIdleSpawns(room, spawns, allSpawns.length);
-    if (!spawns.length) return;
+function roleWanted(room, kind, needsNow) {
+    const role = creepLogic[kind];
+    if (!role) return false;
+    const ttl = cacheTicks();
+    const sig = kind === "looter" ? lootSignature() : 0;
+    const slot = noDemand[room.name];
+    if (slot && slot.needs === needsNow && slot[kind] !== undefined && slot[kind].sig === sig &&
+        Game.time >= slot[kind].tick && Game.time - slot[kind].tick < ttl) {
+        return false;
+    }
+    if (role.wanted(room)) return true;
+    const entry = noDemand[room.name];
+    const target = entry && entry.needs === needsNow ? entry : (noDemand[room.name] = { needs: needsNow });
+    target[kind] = { tick: Game.time, sig };
+    return false;
+}
+
+// True while the room's verdict says nothing is wanted and nothing new asks for a creep.
+// Cheap, exact conditions first: the demand questions only run when the verdict could hold.
+function idleHolds(room, needsNow, creepsNow) {
+    const verdict = idleVerdict[room.name];
+    return !!verdict &&
+        verdict.needs === needsNow &&
+        verdict.creeps === creepsNow &&
+        Game.time >= verdict.tick &&
+        !raiding.hasPendingSquad(room) &&
+        !roleWanted(room, "looter", needsNow) &&
+        !roleWanted(room, "helper", needsNow);
+}
+
+// Everything that runs before the first request is built: renewals, needs, the idle verdict.
+// Returns null when this room has nothing to do this tick.
+function pre(room, spawns, totalSpawns) {
+    spawns = renewIdleSpawns(room, spawns, totalSpawns);
+    if (!spawns.length) return null;
 
     // While the room has hostiles, pour all spawn capacity into defenders.
     // A single bootstrap is still allowed so the economy can't fully collapse
@@ -154,22 +216,41 @@ function spawnCreeps(room) {
     // queuing nothing for defense at all once it crossed that threshold -
     // real bug this fixes.
     const roomMem = Memory.rooms[room.name];
-    const underAttack = roomMem && roomMem.defenseActive;
+    const underAttack = !!(roomMem && roomMem.defenseActive);
     const needsNow = roomNeeds(room);
     const creepsNow = census.allInRoom(room.name).length;
-    const verdict = idleVerdict[room.name];
-    if (
-        !underAttack &&
-        !raiding.hasPendingSquad(room) &&
-        (!creepLogic.looter || !creepLogic.looter.wanted(room)) &&
-        (!creepLogic.helper || !creepLogic.helper.wanted(room)) &&
-        verdict &&
-        verdict.needs === needsNow &&
-        verdict.creeps === creepsNow &&
-        Game.time >= verdict.tick
-    ) {
+    if (underAttack) {
+        // a threat is served at once: nothing kept from before it may outlive it
+        delete idleVerdict[room.name];
+        delete noDemand[room.name];
+    } else if (idleHolds(room, needsNow, creepsNow)) {
+        return null;
+    }
+    return { spawns, underAttack, needsNow, creepsNow };
+}
+
+function spawnCreeps(room) {
+    const allSpawns = roomCache.mySpawns(room);
+    if (!allSpawns.length) return;
+
+    const idleSpawns = allSpawns.filter((s) => !s.spawning);
+    if (!idleSpawns.length) return;
+
+    const ctx = cpuMeter.span("spawn.pre", () => pre(room, idleSpawns, allSpawns.length));
+    if (!ctx) return;
+    const { spawns, underAttack, needsNow, creepsNow } = ctx;
+
+    const requests = cpuMeter.span("spawn.requests", () => buildRequests(room, underAttack, needsNow));
+    if (!requests.length) {
+        if (!underAttack) idleVerdict[room.name] = { tick: Game.time, needs: needsNow, creeps: creepsNow };
         return;
     }
+    delete idleVerdict[room.name];
+
+    cpuMeter.span("spawn.afford", () => spawnAffordable(room, spawns, requests));
+}
+
+function buildRequests(room, underAttack, needsNow) {
     const types = underAttack
         ? ["defender", "defenderStriker", "defenderMedic", "bootstrap"]
         : creepTypes;
@@ -254,7 +335,8 @@ function spawnCreeps(room) {
             type === "squadDismantler" ||
             type === "pioneer" ||
             type === "helper" ||
-            queued[type]
+            queued[type] ||
+            (type === "looter" && !roleWanted(room, "looter", needsNow))
         ) {
             continue;
         }
@@ -299,18 +381,18 @@ function spawnCreeps(room) {
         !requests.length &&
         !underAttack &&
         creepLogic.helper &&
+        roleWanted(room, "helper", needsNow) &&
         creepLogic.helper.spawn(room)
     ) {
         const data = creepLogic.helper.spawnData(room);
         if (data) requests.push(data);
     }
 
-    if (!requests.length) {
-        if (!underAttack) idleVerdict[room.name] = { tick: Game.time, needs: needsNow, creeps: creepsNow };
-        return;
-    }
-    delete idleVerdict[room.name];
+    return requests;
+}
 
+// Hand each idle spawn the first request it can afford right now.
+function spawnAffordable(room, spawns, requests) {
     for (const spawn of spawns) {
         // First request this spawn can actually afford right now. This way a
         // cheap low-priority creep still gets built when the room can't yet
@@ -359,5 +441,6 @@ module.exports = spawnCreeps;
 module.exports.renewIdleSpawns = renewIdleSpawns;
 module.exports.resetIdleVerdict = function () {
     Object.keys(idleVerdict).forEach((name) => { delete idleVerdict[name]; });
+    Object.keys(noDemand).forEach((name) => { delete noDemand[name]; });
 };
 module.exports.energyStructuresForSpawn = energyStructuresForSpawn;

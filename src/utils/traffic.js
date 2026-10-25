@@ -62,6 +62,8 @@ function cachedMoveStep(creep) {
 }
 
 function recordMoveToIntent(creep) {
+    // recordIntent drops everything while the trace is off; do not resolve the step for it
+    if (!scoutTraceEnabled()) return;
     const step = cachedMoveStep(creep);
     if (step) recordIntent(creep, step.x, step.y, "moveTo");
 }
