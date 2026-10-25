@@ -338,6 +338,7 @@ module.exports.loop = function () {
             // preview the layout for a scouted (not owned) room on request -
             // see planLayout()/roles/scout.js. Needs the scout parked there
             // for vision, same as Game.myRooms needs an owned structure/creep.
+            if (Memory.layoutRequests) guard("layoutRequests", () => require("./structures/observer").expireLayoutRequests());
             _.forEach(Game.rooms, (r) => {
                 if (Memory.layoutRequests && Memory.layoutRequests[r.name] && !cpuTier.allows("layoutPreview")) { cpuTier.skip("layoutPreview"); return; }
                 if (

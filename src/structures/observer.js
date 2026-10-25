@@ -78,7 +78,28 @@ function observerInRangeOf(observers, roomName) {
     return null;
 }
 
+// ARK-275: a request is stamped with the tick it was first seen (planLayout() stores `true`)
+// and dropped after layoutRequests.ttl ticks, so a room nobody can plan does not keep an
+// observer/scout busy forever. Runs for every request, observer or not.
+function expireLayoutRequests() {
+    const requests = Memory.layoutRequests;
+    if (!requests) return;
+    const ttl = config.get("layoutRequests.ttl", 1500);
+    for (const roomName in requests) {
+        const since = requests[roomName];
+        if (typeof since !== "number") {
+            requests[roomName] = Game.time;
+        } else if (Game.time - since >= ttl) {
+            delete requests[roomName];
+            console.log(`[layout] ${roomName}: request expired`);
+        }
+    }
+}
+
 function serveLayoutRequests(observers) {
+    // the preview planner is skipped below the full band (main.js), so observing for it is waste
+    if (!cpuTier.allows("layoutPreview")) return false;
+    expireLayoutRequests();
     for (const roomName in Memory.layoutRequests || {}) {
         const mem = Memory.rooms[roomName];
         if (mem && mem.planned) {
@@ -204,3 +225,4 @@ module.exports = observer;
 // exposed for the offline smoke test only
 module.exports.roomNameToXY = roomNameToXY;
 module.exports.xyToRoomName = xyToRoomName;
+module.exports.expireLayoutRequests = expireLayoutRequests;

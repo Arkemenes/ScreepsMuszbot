@@ -65,11 +65,75 @@ function findContainerSeat(creep, source) {
     return { containers, seat };
 }
 
-// The container the creep is currently standing on, if any.
-function containerUnder(creep) {
+// ARK-275: a seated miner's container/link/tower neighbours never change, so their ids are
+// kept in the heap per creep + position and re-resolved by id, instead of scanning every
+// room structure (and looking at its own tile) each tick. Rebuilt on expiry, on a move, or
+// when any cached object is gone (destroyed).
+const neighbourCache = new Map();
+let neighbourPruneTick = -1;
+
+function neighbourStructures(creep) {
+    const key = creep.name || creep.id;
+    const pos = creep.pos;
+    const ttl = config.get("miner.neighbourCacheTicks", 25);
+    const entry = neighbourCache.get(key);
+    if (
+        entry &&
+        entry.x === pos.x &&
+        entry.y === pos.y &&
+        entry.room === pos.roomName &&
+        Game.time - entry.tick < ttl
+    ) {
+        const list = [];
+        for (let i = 0; i < entry.ids.length; i++) {
+            const obj = Game.getObjectById(entry.ids[i]);
+            if (!obj) break;
+            list.push(obj);
+        }
+        if (list.length === entry.ids.length) return list;
+    }
+    const list = _.filter(
+        roomCache.structuresInRange(creep.room, pos, 1),
+        (s) =>
+            s.structureType === STRUCTURE_CONTAINER ||
+            s.structureType === STRUCTURE_LINK ||
+            s.structureType === STRUCTURE_TOWER
+    );
+    neighbourCache.set(key, {
+        x: pos.x,
+        y: pos.y,
+        room: pos.roomName,
+        tick: Game.time,
+        ids: _.map(list, "id"),
+    });
+    if (Game.time - neighbourPruneTick >= ttl) {
+        neighbourPruneTick = Game.time;
+        neighbourCache.forEach((e, k) => {
+            if (Game.time - e.tick >= 2 * ttl) neighbourCache.delete(k);
+        });
+    }
+    return list;
+}
+
+// The container the creep is currently standing on, if any (from the cached neighbours).
+function containerUnder(creep, near) {
     return _.find(
-        creep.pos.lookFor(LOOK_STRUCTURES),
-        (s) => s.structureType === STRUCTURE_CONTAINER
+        near,
+        (s) =>
+            s.structureType === STRUCTURE_CONTAINER &&
+            s.pos.x === creep.pos.x &&
+            s.pos.y === creep.pos.y
+    );
+}
+
+// Whether a link or a tower of ours sits next to the miner - something its container could be
+// drained into.
+function hasFeeder(near) {
+    return _.some(
+        near,
+        (s) =>
+            s.my &&
+            (s.structureType === STRUCTURE_LINK || s.structureType === STRUCTURE_TOWER)
     );
 }
 
@@ -464,6 +528,7 @@ var miner = {
         }
 
         const source = Game.getObjectById(creep.memory.target);
+        const near = neighbourStructures(creep);
 
         // --- stay on the source container ---------------------------------
         // Re-check every tick (cheap): a lone miner that got shoved onto
@@ -476,7 +541,7 @@ var miner = {
                 seatMem &&
                 creep.pos.x === seatMem[0] &&
                 creep.pos.y === seatMem[1] &&
-                containerUnder(creep);
+                containerUnder(creep, near);
 
             if (onSeat) {
                 creep.memory.onContainer = true;
@@ -529,9 +594,8 @@ var miner = {
 
         // don't mine into a full container with nobody else to feed - it
         // would just spill on the ground and decay away for nothing
-        // cached room list + coordinate check: the native call scanned every structure
+        // `near` (top of run): cached neighbour ids, the native call scanned every structure
         // of the room, once per miner per tick (~1800 inRangeTo/tick in the profile)
-        const near = roomCache.structuresInRange(creep.room, creep.pos, 1);
         const targets = cpuMeter.span("miner.nearbyTargets", () => nearbyTargets(near));
         if (hasDepositTarget(targets)) {
             if (creep.harvest(source) === ERR_NOT_IN_RANGE && !seekingSeat) {
@@ -544,12 +608,23 @@ var miner = {
         // ROADMAP 0117: nothing left to harvest -> empty the container and the store
         distribute(creep, targets, !!source && source.energy === 0);
         if (source && source.energy === 0 && !seekingSeat && config.get("miner.sleepWhenDry", true)) {
-            const container = creep.memory.onContainer ? containerUnder(creep) : null;
-            if (creep.store.getUsedCapacity() === 0 && !(container && container.store.getUsedCapacity(RESOURCE_ENERGY) > 0) &&
-                source.ticksToRegeneration > 1) creep.memory.sleepUntil = Game.time + source.ticksToRegeneration;
+            const container = creep.memory.onContainer ? containerUnder(creep, near) : null;
+            const containerHas = !!(container && container.store.getUsedCapacity(RESOURCE_ENERGY) > 0);
+            if (creep.store.getUsedCapacity() === 0 && source.ticksToRegeneration > 1) {
+                if (!containerHas) {
+                    creep.memory.sleepUntil = Game.time + source.ticksToRegeneration;
+                } else if (!hasFeeder(near)) {
+                    // ARK-275: no link/tower to drain the container into, so staying awake
+                    // changes nothing - sleep, but in short naps in case a feeder is built
+                    creep.memory.sleepUntil =
+                        Game.time + Math.min(source.ticksToRegeneration, config.get("miner.sleepMaxTicks", 50));
+                }
+            }
         }
     },
     bodyForBudget: bodyForBudget,
+    // offline smoke test only
+    clearNeighbourCache: () => neighbourCache.clear(),
     // rough headcount for the population heuristic; the real per-source timing
     // lives in spawn() below
     wanted: function (room) {

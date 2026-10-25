@@ -1,6 +1,6 @@
 # 0201 — Folga de CPU para o bucket encher
 
-- **Status:** in progress (local)
+- **Status:** done (local)
 - **Owner:** usuário + agente
 - **Created:** 2026-10-24
 - **Linear:** ARK-272 (A: ARK-273, B: ARK-274, C: ARK-275)

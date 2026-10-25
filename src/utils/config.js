@@ -659,6 +659,16 @@ const defaults = {
         pullBacklog: 500,
         // ARK-116: with the source dry, the store and the container empty, sleep until it regenerates
         sleepWhenDry: true,
+        // ARK-275: longest nap when the source is dry, the container still holds energy but no
+        // link/tower is adjacent to drain it into
+        sleepMaxTicks: 50,
+        // ARK-275: ticks a seated miner reuses its cached container/link/tower neighbour ids
+        neighbourCacheTicks: 25,
+    },
+    // ARK-275: Memory.layoutRequests entries (planLayout) expire after this many ticks, so a
+    // room nobody can plan stops being observed/scouted forever
+    layoutRequests: {
+        ttl: 1500,
     },
     combat: {
         // tiles a non-combat creep wants to stay from any armed hostile

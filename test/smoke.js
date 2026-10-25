@@ -3360,6 +3360,7 @@ global.Memory.rooms.W1N1.defenseActive = false;
 // it instead of pos.findInRange: each case sets that room list, in a fresh tick (per-tick cache).
 const minerRoomFind = room.find;
 function minerNear(list, advanceTick) {
+    miner.clearNeighbourCache(); // a new structure list invalidates the neighbour cache
     room.find = (type, opts) => {
         if (type !== FIND_STRUCTURES) return minerRoomFind.call(room, type, opts);
         return opts && typeof opts.filter === "function" ? list.filter(opts.filter) : list;
@@ -3604,6 +3605,58 @@ assert(seatedMiner(100, true, false) === "mlink",
     const both = drainMiner(10, { containerEnergy: 100 });
     assert(both.join() === "withdraw:mcont,transfer:mlink",
         "0117: source empty -> pull the container and flush the store in the same tick (" + both.join() + ")");
+    // ARK-275: no link/tower next to the miner -> nothing can drain the container, so it naps
+    // (capped at miner.sleepMaxTicks) even though the container is not empty
+    const cfg0201m = require(path.join(PROJECT, "src/utils/config"));
+    const napNear = [mContainer];
+    const nap = drainMiner(0, { containerEnergy: 100, regen: 150, near: napNear }).creep.memory.sleepUntil;
+    assert(nap === Game.time + cfg0201m.get("miner.sleepMaxTicks", 50),
+        "0201: dry source, empty store, container stocked but no link/tower -> sleeps, capped (got " + nap + ", now " + Game.time + ")");
+    const napShort = drainMiner(0, { containerEnergy: 100, regen: 20, near: napNear }).creep.memory.sleepUntil;
+    assert(napShort === Game.time + 20,
+        "0201: ...and never past the source's ticksToRegeneration");
+    assert(!drainMiner(0, { containerEnergy: 100, regen: 150, near: [mContainer, mTower] }).creep.memory.sleepUntil,
+        "0201: ...but a stocked container next to a tower stays awake to feed it");
+    assert(!drainMiner(10, { containerEnergy: 100, regen: 150, near: napNear }).creep.memory.sleepUntil,
+        "0201: ...and a miner still holding energy never naps");
+    // ARK-275: neighbour ids are cached per creep + position
+    {
+        let scans = 0;
+        const realFind = room.find;
+        const mk = () => {
+            const c = Object.assign(Object.create(Creep.prototype), {
+                id: "mcache", name: "mcache", room, store: store(0, 50),
+                pos: new RoomPosition(4, 5, "W1N1"), body: [{ type: MOVE }, { type: WORK }, { type: CARRY }],
+                harvest: () => OK, transfer: () => OK, withdraw: () => OK, pickup: () => OK, move: () => OK, moveTo: () => OK,
+            });
+            c.pos.lookFor = () => [mContainer];
+            c.memory = { role: "miner", target: "msrc", seat: [4, 5], onContainer: true };
+            return c;
+        };
+        minerNear([mContainer]);
+        room.find = (type, opts) => { if (type === FIND_STRUCTURES) scans++; return realFind.call(room, type, opts); };
+        const cm = mk();
+        miner.run(cm);
+        Game.time++; miner.run(cm);
+        Game.time++; miner.run(cm);
+        assert(scans === 1, "0201: a seated miner scans the room structures once, then reuses cached ids (scans " + scans + ")");
+        cm.pos = new RoomPosition(4, 6, "W1N1"); cm.pos.lookFor = () => [];
+        Game.time++; miner.run(cm);
+        assert(scans === 2, "0201: the neighbour cache is rebuilt when the miner moved (scans " + scans + ")");
+        const goneObj = REG.mcont; delete REG.mcont;
+        cm.pos = new RoomPosition(4, 5, "W1N1"); cm.pos.lookFor = () => [mContainer];
+        Game.time++; miner.run(cm);
+        const before = scans;
+        Game.time++; miner.run(cm);
+        assert(scans === before + 1, "0201: a cached id that no longer resolves forces a rebuild (scans " + scans + ")");
+        REG.mcont = goneObj;
+        miner.run(cm); // rebuilds with everything resolvable again
+        const ttl = cfg0201m.get("miner.neighbourCacheTicks", 25);
+        const b2 = scans; Game.time += ttl; miner.run(cm);
+        assert(scans === b2 + 1, "0201: the neighbour cache expires after miner.neighbourCacheTicks");
+        room.find = realFind;
+        miner.clearNeighbourCache();
+    }
 }
 // 2a. The global economy snapshot uses the real spawn store, not only the
 // room energy summary. A hungry spawn routes source energy into the shared
@@ -9771,6 +9824,34 @@ Game.rooms.W1N2 = { name: "W1N2", controller: { my: false } };
 
     delete Memory.rooms.W1N11;
     delete Memory.layoutRequests;
+
+    // --- ARK-275: layout requests expire, and wait while the preview planner is off ---
+    {
+        const tier0201 = require(path.join(PROJECT, "src/utils/cpuTier"));
+        const cfg0201 = require(path.join(PROJECT, "src/utils/config"));
+        const savedBucket0201 = Game.cpu.bucket, savedTime0201 = Game.time;
+        Game.time = 7000;
+        Memory.rooms.W1N11 = { lastVisit: Game.time - 100 };
+        Memory.layoutRequests = { W1N11: true };
+        Game.cpu.bucket = 500; tier0201.reset(); observed = null;
+        observerLogic.run(obs1);
+        assert(observed !== "W1N11",
+            "0201: no layout request is served while the layoutPreview tier is off (critical bucket)");
+        Game.cpu.bucket = 10000; tier0201.reset(); observed = null;
+        observerLogic.run(obs1);
+        assert(observed === "W1N11" && Memory.layoutRequests.W1N11 === 7000,
+            "0201: a legacy 'true' request is stamped with its first-seen tick and served in the full band");
+        Game.time = 7000 + cfg0201.get("layoutRequests.ttl", 1500) - 1; observed = null;
+        observerLogic.run(obs1);
+        assert(Memory.layoutRequests.W1N11 === 7000 && observed === "W1N11",
+            "0201: a layout request is still live one tick before its ttl");
+        Game.time = 7000 + cfg0201.get("layoutRequests.ttl", 1500); observed = null;
+        observerLogic.run(obs1);
+        assert(!Memory.layoutRequests.W1N11 && observed !== "W1N11",
+            "0201: a layout request expires after layoutRequests.ttl and is no longer observed");
+        delete Memory.rooms.W1N11; delete Memory.layoutRequests;
+        Game.cpu.bucket = savedBucket0201; Game.time = savedTime0201; tier0201.reset();
+    }
 
     // --- console: observe(roomName, ticks=10) - plain, no-completion-
     // condition watch, lower priority than a layout request ---------------
