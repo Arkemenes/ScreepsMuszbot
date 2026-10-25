@@ -6,9 +6,11 @@ const config = require("../utils/config");
 const cpuTier = require("../utils/cpuTier");
 let cacheTick;
 let hostileTargets = {};
+let roomHasHostiles = {};
 let repairLists = {};
 let claimedRepairTargets = {};
 let healingTargets = {};
+let peaceRepairCounts = {};
 // ARK-116: highest tower energy ratio per room that found nothing to repair this tick
 let noRepairAt = {};
 
@@ -56,9 +58,11 @@ function resetCache() {
     if (cacheTick !== Game.time) {
         cacheTick = Game.time;
         hostileTargets = {};
+        roomHasHostiles = {};
         repairLists = {};
         claimedRepairTargets = {};
         healingTargets = {};
+        peaceRepairCounts = {};
         noRepairAt = {};
     }
 }
@@ -78,11 +82,14 @@ function findHostileTarget(tower) {
         const rememberedTarget = Game.getObjectById(roomMemory.defenseTargetId);
         if (rememberedTarget && isHostile(rememberedTarget, tower.room)) {
             hostileTargets[tower.room.name] = rememberedTarget;
+            roomHasHostiles[tower.room.name] = true;
             return rememberedTarget;
         }
     }
 
-    const hostiles = getHostiles(tower.room).filter(
+    const allHostiles = getHostiles(tower.room);
+    roomHasHostiles[tower.room.name] = allHostiles.length > 0;
+    const hostiles = allHostiles.filter(
         (creep) =>
             hasPriorityPart(creep) &&
             creep.pos.x > 0 &&
@@ -228,6 +235,17 @@ function findRepairTarget(tower) {
     return target;
 }
 
+function peaceRepairLimit() {
+    // Default to one peace repair intent per room and tick; set to 0 to disable repairs.
+    const configured = config.get("tower.peaceRepairPerRoom", 1);
+    return Number.isFinite(configured) ? Math.max(0, Math.floor(configured)) : 1;
+}
+
+function isPeaceful(room) {
+    const roomMemory = Memory.rooms && Memory.rooms[room.name];
+    return !(roomMemory && roomMemory.defenseActive) && roomHasHostiles[room.name] === false;
+}
+
 var tower = {
     /** @param {Structure} tower **/
     run: function (tower) {
@@ -252,8 +270,14 @@ var tower = {
         // the tower's own energy-ratio gate is tier-dependent now
         // (utils/rampartRepair.towerMayRepair, ROADMAP 0072) - already
         // checked by findRepairTarget above, nothing left to gate here.
+        const peaceful = isPeaceful(tower.room);
+        if (peaceful) {
+            const used = peaceRepairCounts[tower.room.name] || 0;
+            if (used >= peaceRepairLimit()) return;
+        }
         const repairTarget = findRepairTarget(tower);
         if (repairTarget) {
+            if (peaceful) peaceRepairCounts[tower.room.name] = (peaceRepairCounts[tower.room.name] || 0) + 1;
             tower.repair(repairTarget);
             energyLedger.creditTower(tower, "towerRepair", repairTarget);
         }

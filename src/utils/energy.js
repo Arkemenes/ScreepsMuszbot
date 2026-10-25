@@ -1,7 +1,7 @@
-// Every stored / dropped energy source in a room, all equal priority - the
-// caller just takes whichever is closest by path. Shared by builder.js and
-// pioneer.js (ROADMAP 0037) - was a local copy in builder.js, extracted here
-// once a second role needed the exact same list (constitution §5). Cached
+// Every stored / dropped energy source in a room. Callers apply their own
+// ranking and selection. Shared by builder.js and pioneer.js (ROADMAP 0037) -
+// was a local copy in builder.js, extracted here once a second role needed the
+// exact same list (constitution §5). Cached
 // per tick per room (roomCache.js's own idiom) - every builder/pioneer in
 // the room used to rebuild this same list from scratch.
 let energyPilesTick = -1;

@@ -344,17 +344,25 @@ autoscale.register("builder", {
 autoscale.register("upgrader", {
     grow(room, wanted, delta) {
         if (!upgraderSurplusEligible(room)) return 0;
-        const cap = config.get("upgrader.autoscaleMaxCount", 8);
+        const cap = upgraderCountForWork(room, config.get("upgrader.autoscaleMaxCount", 8));
         if (wanted.upgrader + delta >= cap) return 0;
         return 1;
     },
     shrink(room) {
         return upgraderSurplusEligible(room) ? 0 : 1;
     },
-    maxCount() {
-        return config.get("upgrader.autoscaleMaxCount", 8);
+    maxCount(room) {
+        return upgraderCountForWork(room, config.get("upgrader.autoscaleMaxCount", 8));
     },
 });
+
+// Below RCL8, each upgrader now carries 24 WORK instead of 16. Keep requested
+// throughput stable by scaling the desired creep count to the same WORK total.
+function upgraderCountForWork(room, count) {
+    return room.controller && room.controller.my && room.controller.level < 8
+        ? Math.ceil(count * 16 / 24)
+        : count;
+}
 
 function compute(room) {
     const name = room.name;
@@ -462,6 +470,7 @@ function compute(room) {
         upgrader = 1;
     }
     if (noStorage && upgrader > 0) upgrader += noStorage.upgraderExtra;
+    if (rcl < 8) upgrader = upgraderCountForWork(room, upgrader);
 
     // --- builder: demand from the construction/repair backlog, capped by the
     //     energy actually available to pick up (no point spawning builders that
@@ -670,19 +679,23 @@ function compute(room) {
     return wanted;
 }
 
-// ROADMAP 0191: helpers working for (or on their way to) this room cover its own
-// worker slots by WORK parts - a local worker has as many WORK as the room can buy
-// (scaledBody of WORK/CARRY/MOVE, 200 energy each, at most 16). Upgrader slots go
-// first; a builder slot only once every upgrader slot is covered.
+// ROADMAP 0191: helpers cover local worker slots by WORK parts. A local builder
+// has at most 16 WORK; an upgrader below RCL8 has up to 24. Upgrader slots go
+// first, and builder coverage uses the remaining helper WORK.
 function coverWithHelpers(room, wanted) {
     const helperWork = helping.helperWork(room.name);
     if (!helperWork) return;
-    const localWork = Math.max(1, Math.min(16, Math.floor(room.energyCapacityAvailable / 200)));
-    let covered = Math.floor(helperWork / localWork);
+    const underRcl8 = room.controller && room.controller.my && room.controller.level < 8;
+    const energyCapacity = Number.isFinite(room.energyCapacityAvailable) ? room.energyCapacityAvailable : 0;
+    const upgraderWork = underRcl8
+        ? Math.max(2, Math.min(24, Math.floor(energyCapacity / 300) * 2))
+        : Math.max(1, Math.min(16, Math.floor(energyCapacity / 200)));
+    const builderWork = Math.max(1, Math.min(16, Math.floor(energyCapacity / 200)));
+    const covered = Math.floor(helperWork / upgraderWork);
     const upgraders = Math.min(wanted.upgrader || 0, covered);
     wanted.upgrader = (wanted.upgrader || 0) - upgraders;
-    covered -= upgraders;
-    wanted.builder = Math.max(0, (wanted.builder || 0) - covered);
+    const remainingWork = helperWork - upgraders * upgraderWork;
+    wanted.builder = Math.max(0, (wanted.builder || 0) - Math.floor(remainingWork / builderWork));
 }
 
 // The headcount a room wants moves slowly (RCL, structures, stock levels), but compute()

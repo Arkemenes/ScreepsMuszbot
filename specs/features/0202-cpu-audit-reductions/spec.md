@@ -1,6 +1,6 @@
 # 0202 — Reduções de CPU da auditoria por subsistema
 
-- **Status:** in progress (bloco A done (local))
+- **Status:** in progress (A/B1/B2/C implementados localmente; deploy e medição live pendentes)
 - **Owner:** usuário + agente
 - **Created:** 2026-10-25
 - **Linear:** ARK-289 (relacionadas: ARK-286, ARK-235)
@@ -36,11 +36,13 @@ Três blocos, entregues e medidos um de cada vez:
 - **B — risco baixo:** torre em paz repara 1 por sala; builder exige carga mínima; miner
   bloqueado dorme; link envia a partir de um mínimo; upgrader seco com recheck; veredito de
   spawn estável; looter pega o monte adjacente sem busca de caminho.
-- **C — troca de jogabilidade:** upgrader com mais WORK abaixo de RCL 8; intel de remotas sem
-  hostis 1 tick em 3.
+- **C — troca de jogabilidade:** abaixo de RCL 8, upgrader usa unidade `[WORK, WORK, CARRY,
+  MOVE]` (24 WORK no corpo cheio), com headcount e cobertura de helpers escalados para manter
+  o trabalho total; RCL 8 mantém a unidade atual. Intel de salas remotas sem hostis conhecidos
+  roda a cada 3 ticks; sala própria ou remoto com hostis conhecidos continua em todo tick.
 
 ## Acceptance
 
-- Smoke verde a cada bloco, com asserts `ARK-289:` provando o mecanismo e a saída inalterada
-  (`test/{index,hauler,loop,stats,small}CpuCases.js`).
+- Smoke verde a cada bloco, com asserts `ARK-289:` provando o mecanismo e os limites de cada
+  mudança (`test/*CpuCases.js`, `test/{towerPeace,builderPile,upgraderDry,looterPile,cpuBlockC}Cases.js`).
 - Live: medir `node tools/screeps-api.js cpu` uma janela depois de cada deploy.

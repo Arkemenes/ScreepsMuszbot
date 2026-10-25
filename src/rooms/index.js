@@ -1,6 +1,8 @@
 let roomLogic = {
     spawning: require("./spawning"),
     getIntel: require("./intel"),
+    hasKnownHostiles: require("./intel").hasKnownHostiles,
+    shouldRunIntel: require("./intel").shouldRun,
     planCity: require("./architect"),
     remotes: require("./remotes"), // also registers global.reserveRoom/unreserveRoom/claimRoom
     raiding: require("./raiding"), // also registers global.raidRoom/raidSquad/raidRemote

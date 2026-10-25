@@ -56,7 +56,7 @@ function cargoResource(creep) {
 // it walks (life falls faster than the distance), so it never flips back and forth -
 // live 2026-10-23, a dying looter crossing W7N49/W8N49 every few ticks (mustHeadHome
 // measures from the room it stands in) made the router mark W8N49 a dead end.
-function tripTooLong(creep) {
+function tripTooLongNow(creep) {
     const ttl = creep.ticksToLive;
     if (!ttl || creep.store.getUsedCapacity() > 0) return false;
     const target = creep.memory.targetRoom;
@@ -67,12 +67,42 @@ function tripTooLong(creep) {
 }
 
 // Ticks to reach a delivery room at ~1 tick/tile, plus margin.
-function mustHeadHome(creep) {
+function mustHeadHomeNow(creep) {
     const ttl = creep.ticksToLive;
     if (!ttl) return false;
     const dest = deliveryDestination(creep, cargoResource(creep) || RESOURCE_ENERGY);
     const hops = remotes.roomDistance(creep.room.name, dest ? dest.pos.roomName : creep.memory.home);
     return ttl < hops * config.get("loot.ticksPerHop", 50) + config.get("loot.returnMargin", 50);
+}
+
+// Reuse the route-life decisions for five ticks while the looter stays in one room.
+const headroomChecks = new Map(); // creep name -> { tick, room, mustHeadHome, tripTooLong }
+
+function headroom(creep) {
+    const every = Math.max(1, Math.floor(config.get("loot.headroomRecheckTicks", 5)));
+    const memo = headroomChecks.get(creep.name);
+    const elapsed = memo && Game.time >= memo.tick ? Game.time - memo.tick : Infinity;
+    const ttl = creep.ticksToLive;
+    const cargo = cargoResource(creep);
+    const ttlUnchangedApartFromAge = !Number.isFinite(ttl) || !Number.isFinite(memo && memo.ttl) ||
+        ttl === memo.ttl - elapsed;
+    if (memo && memo.room === creep.room.name && memo.cargo === cargo && elapsed < every && ttlUnchangedApartFromAge) {
+        return {
+            mustHeadHome: memo.mustHeadHome,
+            tripTooLong: creep.store.getUsedCapacity() > 0 ? false : memo.tripTooLong,
+        };
+    }
+    const result = {
+        mustHeadHome: mustHeadHomeNow(creep),
+        tripTooLong: tripTooLongNow(creep),
+    };
+    headroomChecks.set(creep.name, { tick: Game.time, ttl, cargo, room: creep.room.name, ...result });
+    if (headroomChecks.size > 100) {
+        for (const [name, entry] of headroomChecks) {
+            if (!Game.creeps[name] || Game.time - entry.tick > 50) headroomChecks.delete(name);
+        }
+    }
+    return result;
 }
 
 // Deliver each resource to the nearest room with capacity. False once empty.
@@ -122,6 +152,29 @@ function take(creep, pile) {
 // path search re-runs only every loot.pileRepickTicks, or at once when the
 // pile is gone, emptied or the looter changed rooms.
 const pileTargets = new Map(); // creep name -> { id, room, tick }
+const unreachablePiles = new Map(); // creep:room:id -> { name, room, id, until }
+
+function pileKey(creep, room, id) {
+    return creep.name + ":" + room + ":" + id;
+}
+
+function hasPendingUnreachable(creep) {
+    const piles = looting.lootablePiles(creep.room);
+    const alive = new Set(piles.map((pile) => pile.id));
+    for (const [key, entry] of unreachablePiles) {
+        if (Game.time >= entry.until) {
+            unreachablePiles.delete(key);
+            continue;
+        }
+        if (entry.name !== creep.name || entry.room !== creep.room.name) continue;
+        if (!alive.has(entry.id)) {
+            unreachablePiles.delete(key);
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
 
 function pickPile(creep) {
     const ttl = config.get("loot.pileRepickTicks", 10);
@@ -135,11 +188,42 @@ function pickPile(creep) {
             if (!Game.creeps[name] || Game.time - entry.tick >= ttl) pileTargets.delete(name);
         }
     }
-    // floor first (0169): dropped resources decay, stores don't
-    const pile = salvage.closestDecayFirst(creep, looting.lootablePiles(creep.room));
-    if (pile) pileTargets.set(creep.name, { id: pile.id, room: creep.room.name, tick: Game.time });
-    else pileTargets.delete(creep.name);
-    return pile;
+    if (unreachablePiles.size > 100) {
+        for (const [key, entry] of unreachablePiles) {
+            if (Game.time >= entry.until || !Game.creeps[entry.name] || !Game.rooms[entry.room]) unreachablePiles.delete(key);
+        }
+    }
+    // Prefer an adjacent pile within the best decay tier before asking the pathfinder.
+    const allPiles = looting.lootablePiles(creep.room);
+    const tiers = [[], [], []];
+    const retryTicks = Math.max(1, Math.floor(config.get("loot.unreachableTicks", 50)));
+    for (const pile of allPiles) {
+        const key = pileKey(creep, creep.room.name, pile.id);
+        const memo = unreachablePiles.get(key);
+        if (memo && Game.time < memo.until) continue;
+        if (memo) unreachablePiles.delete(key);
+        tiers[salvage.decayTier(pile)].push(pile);
+    }
+    for (const tier of tiers) {
+        if (!tier.length) continue;
+        const adjacent = tier.find((pile) => creep.pos.isNearTo(pile));
+        if (adjacent) {
+            pileTargets.set(creep.name, { id: adjacent.id, room: creep.room.name, tick: Game.time });
+            return adjacent;
+        }
+        const pile = creep.pos.findClosestByPath(tier);
+        if (pile) {
+            pileTargets.set(creep.name, { id: pile.id, room: creep.room.name, tick: Game.time });
+            return pile;
+        }
+        for (const unreachable of tier) {
+            unreachablePiles.set(pileKey(creep, creep.room.name, unreachable.id), {
+                name: creep.name, room: creep.room.name, id: unreachable.id, until: Game.time + retryTicks,
+            });
+        }
+    }
+    pileTargets.delete(creep.name);
+    return null;
 }
 
 // ROADMAP 0189: floor loot passed on the way out is taken first. True when acting.
@@ -155,6 +239,7 @@ function wayPickup(creep) {
 function collect(creep, loot) {
     const pile = pickPile(creep);
     if (!pile) {
+        if (hasPendingUnreachable(creep)) return false;
         looting.finish(loot, "nothing left to take");
         creep.memory.unloading = creep.store.getUsedCapacity() > 0;
         return false;
@@ -236,11 +321,13 @@ const looter = {
         const target = creep.memory.targetRoom;
         const active = !!loot;
         const carrying = creep.store.getUsedCapacity() > 0;
+        const life = active ? headroom(creep) : { mustHeadHome: false, tripTooLong: false };
 
         // ROADMAP 0187: a live chain takes over until a stalled handoff
         // falls back to delivering this load directly (memory.unloading).
-        const link = active && !creep.memory.unloading && lootRelay.enabled(loot)
-            ? lootRelay.link(loot, creep, looting.looters(loot).filter((c) => !c.spawning)) : null;
+        const members = active && !creep.memory.unloading && lootRelay.enabled(loot)
+            ? lootRelay.members(loot, () => looting.looters(loot).filter((c) => !c.spawning)) : null;
+        const link = members ? lootRelay.link(loot, creep, members.members, members.names) : null;
         if (link) {
             runRelay(creep, loot, link);
             return;
@@ -248,14 +335,14 @@ const looter = {
 
         if (
             creep.memory.unloading ||
-            (carrying && (!creep.store.getFreeCapacity() || !active || mustHeadHome(creep)))
+            (carrying && (!creep.store.getFreeCapacity() || !active || life.mustHeadHome))
         ) {
             creep.memory.unloading = true;
             if (unload(creep)) return;
             delete creep.memory.unloading;
         }
 
-        if (!active || mustHeadHome(creep) || tripTooLong(creep)) {
+        if (!active || life.mustHeadHome || life.tripTooLong) {
             retire(creep);
             return;
         }
@@ -291,4 +378,7 @@ const looter = {
     },
 };
 
+looter.pickPile = pickPile;
+looter.hasPendingUnreachable = hasPendingUnreachable;
+looter.headroom = headroom;
 module.exports = looter;

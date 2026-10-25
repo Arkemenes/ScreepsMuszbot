@@ -2,6 +2,7 @@ const { receivingLink, energyPiles } = require("../utils/energy");
 const { scaledBody } = require("../utils/population");
 const census = require("../utils/census");
 const roomCache = require("../utils/roomCache");
+const salvage = require("../utils/salvage");
 const damaged = require("../utils/damagedStructures");
 const cpuMeter = require("../utils/cpuMeter");
 const { takeCover } = require("../utils/combat");
@@ -271,6 +272,66 @@ function markIdle(creep) {
     }
 }
 
+const rangeFallbacks = new Map(); // creep name -> { room, tick }
+
+function pathFallbackActive(creep) {
+    const mark = rangeFallbacks.get(creep.name);
+    const ticks = config.get("builder.pathFallbackTicks", 20);
+    if (!mark || mark.room !== creep.room.name || Game.time < mark.tick || Game.time - mark.tick >= ticks) {
+        rangeFallbacks.delete(creep.name);
+        return false;
+    }
+    return ticks > 0;
+}
+
+function markPathFallback(creep) {
+    rangeFallbacks.set(creep.name, { room: creep.room.name, tick: Game.time });
+}
+
+function settleRangePick(creep, wasRangePick) {
+    if (!wasRangePick) return;
+    if (creep.store[RESOURCE_ENERGY] > 0) {
+        delete creep.memory.builderRangePileId;
+    } else if (creep.getState() !== "GetEnergy") {
+        markPathFallback(creep);
+        delete creep.memory.builderRangePileId;
+    }
+}
+
+function pickEnergyPile(creep, piles, linkSafe) {
+    const eligible = linkSafe ? piles : _.filter(piles, (pile) => pile.structureType !== STRUCTURE_LINK);
+    const available = [];
+    let largest = 0;
+    for (const pile of eligible) {
+        const amount = reservations.available(creep, pile);
+        if (amount >= 50) {
+            available.push({ pile, amount });
+            if (amount > largest) largest = amount;
+        }
+    }
+    if (!available.length) return { pile: null, pathFallbackSearch: pathFallbackActive(creep) };
+
+    // Default to at least half the free capacity, but cap the floor to the largest usable pile.
+    const ratio = config.get("builder.minLoadRatio", 0.5);
+    const requested = Math.max(50, Math.floor((Number.isFinite(ratio) ? ratio : 0.5) *
+        creep.store.getFreeCapacity(RESOURCE_ENERGY)));
+    const minimum = Math.min(requested, largest);
+    const usable = available.filter((entry) => entry.amount >= minimum).map((entry) => entry.pile);
+    const perishable = usable.filter((pile) => salvage.decayTier(pile) < 2);
+    if (perishable.length) {
+        const pile = creep.pos.findClosestByPath(perishable);
+        if (pile) return { pile, rangePicked: false, pathFallbackSearch: false };
+    }
+
+    const stores = usable.filter((pile) => salvage.decayTier(pile) === 2);
+    if (!stores.length) return { pile: null, pathFallbackSearch: pathFallbackActive(creep) };
+    const fallback = pathFallbackActive(creep);
+    const pile = fallback
+        ? creep.pos.findClosestByPath(stores)
+        : creep.pos.findClosestByRange(stores);
+    return { pile: pile || null, rangePicked: !!pile && !fallback, pathFallbackSearch: fallback };
+}
+
 var builder = {
     /** @param {Creep} creep **/
     run: function (creep) {
@@ -302,15 +363,18 @@ var builder = {
         ) {
             creep.clearState();
         }
+        const priorState = creep.getState();
+        const priorScope = creep.memory.stack && creep.memory.stack[0] && creep.memory.stack[0][1];
+        const wasRangePick = priorState === "GetEnergy" && creep.memory.builderRangePileId === priorScope;
         if (creep.invokeState()) {
+            settleRangePick(creep, wasRangePick);
             return;
         }
 
-        // Get Energy. Drops, tombstones, ruins, links, containers and storage
-        // are all the same to a builder - take the closest by path. A builder
-        // never harvests a source directly - that's the miner's seat, and
-        // mining without a container/link/tower to receive it just spills
-        // energy on the ground; a dry room means wait, not mine.
+        // Get Energy. Perishable piles win before static stores; static stores
+        // use range selection unless this creep recently failed a range-picked
+        // trip. A builder never harvests a source directly - that's the miner's
+        // seat, and mining without a receiver just spills energy on the ground.
         if (creep.store[RESOURCE_ENERGY] == 0) {
             // ROADMAP 0152: an empty builder that found no pile (dry room) looks again every
             // builder.idleRecheckTicks (5) ticks instead of running the path search every tick
@@ -322,21 +386,21 @@ var builder = {
                 // for while the room still wants spawn / extensions filled
                 const piles = energyPiles(creep.room);
                 const linkSafe = reservations.economyStable(creep.room);
-                const eligiblePiles = linkSafe
-                    ? piles
-                    : _.filter(piles, (p) => p.structureType !== STRUCTURE_LINK);
-                const pile = cpuMeter.span("builder.pickPile", () => creep.pos.findClosestByPath(
-                    reservations.usable(creep, eligiblePiles)
-                ));
+                const picked = cpuMeter.span("builder.pickPile", () => pickEnergyPile(creep, piles, linkSafe));
+                const pile = picked.pile;
                 if (pile) {
+                    if (picked.rangePicked) creep.memory.builderRangePileId = pile.id;
+                    else delete creep.memory.builderRangePileId;
                     reservations.claim(creep, pile.id);
                     creep.pushState("GetEnergy", pile.id);
-                    if (!creep.invokeState()) speak(creep, "zzz");
+                    const invoked = creep.invokeState();
+                    settleRangePick(creep, picked.rangePicked && invoked);
+                    if (!invoked) speak(creep, "zzz");
                     return;
                 }
 
                 reservations.release(creep);
-                markIdle(creep);
+                if (!picked.pathFallbackSearch) markIdle(creep);
             }
 
             // room is dry - wait by a receiving link for the network to fill
@@ -494,5 +558,7 @@ var builder = {
 // exposed for the offline smoke test only
 builder.idleSkip = idleSkip;
 builder.markIdle = markIdle;
+builder.pickEnergyPile = pickEnergyPile;
+builder.markPathFallback = markPathFallback;
 
 module.exports = builder;

@@ -12,7 +12,17 @@ const routing = require("../utils/routing");
 const cpuMeter = require("../utils/cpuMeter");
 
 const plans = new Map(); // loot id -> plan
+const memberLists = new Map(); // loot id -> { tick, members, names }
 let sweepTick = -1;
+
+function members(loot, loadMembers) {
+    const memo = memberLists.get(loot.id);
+    if (memo && memo.tick === Game.time) return memo;
+    const list = loadMembers();
+    const entry = { tick: Game.time, members: list, names: list.map((creep) => creep.name).sort().join(",") };
+    memberLists.set(loot.id, entry);
+    return entry;
+}
 
 function enabled(loot) {
     return !!loot && loot.relay !== false && config.get("loot.relay", true) !== false;
@@ -130,13 +140,16 @@ function sweep() {
     for (const [id, plan] of plans) {
         if (!missions[id] || Game.time < plan.used || Game.time - plan.used > 100) plans.delete(id);
     }
+    for (const [id, entry] of memberLists) {
+        if (!missions[id] || Game.time < entry.tick || Game.time - entry.tick > 1) memberLists.delete(id);
+    }
     for (const id of retryAt.keys()) {
         if (!missions[id]) retryAt.delete(id);
     }
 }
 
 // The plan for this mission (or null), re-dividing when the live set changes.
-function planFor(loot, members) {
+function planFor(loot, members, memberNames) {
     sweep();
     if (!enabled(loot) || members.length < 2) return null;
     const dest = destination(loot);
@@ -167,7 +180,7 @@ function planFor(loot, members) {
         }
     }
     plan.used = Game.time;
-    const names = members.map((c) => c.name).sort().join(",");
+    const names = memberNames === undefined ? members.map((c) => c.name).sort().join(",") : memberNames;
     if (plan.members !== names) {
         const bounds = boundaries(plan.path, members.length);
         if (!bounds) return null;
@@ -181,8 +194,8 @@ function planFor(loot, members) {
 }
 
 // This creep's link in the chain, or null for the 0184 round trip.
-function link(loot, creep, members) {
-    const plan = planFor(loot, members);
+function link(loot, creep, members, memberNames) {
+    const plan = planFor(loot, members, memberNames);
     if (!plan) return null;
     const seg = plan.assign.get(creep.name);
     if (seg === undefined) return null;
@@ -224,4 +237,4 @@ function describe(loot) {
     };
 }
 
-module.exports = { enabled, boundaries, link, walk, indexOf, describe, isEdge };
+module.exports = { enabled, boundaries, members, link, walk, indexOf, describe, isEdge };

@@ -109,6 +109,17 @@ module.exports = function (project, assert) {
             "0191: helper WORK covers the small room's upgrader slots first, then the builder (" +
             JSON.stringify([wanted, partial]) + ")");
 
+        creeps = {};
+        const helperBody = Array.from({ length: 16 }, () => ({ type: WORK }));
+        mkHelper("hlpLargerUpgrader", "HlpFar", 1400, { body: helperBody,
+            memory: { role: "helper", home: "HlpFar", mother: "HlpNear" } });
+        tick();
+        const largerUpgraderSlots = { upgrader: 1, builder: 1 };
+        needs.coverWithHelpers(rooms.HlpFar, largerUpgraderSlots);
+        assert(largerUpgraderSlots.upgrader === 1 && largerUpgraderSlots.builder === 0,
+            "ARK-289 C: 16 helper WORK covers a builder, but not a 24-WORK upgrader below RCL8 (" +
+            JSON.stringify(largerUpgraderSlots) + ")");
+
         // --- the helper itself: load at the mother, travel, then work as a builder
         creeps = {};
         let built = 0, travelled = null;

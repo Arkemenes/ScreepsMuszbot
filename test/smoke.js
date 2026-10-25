@@ -2691,7 +2691,7 @@ room.storage = Object.assign(new Structure(), {
     id: "stor4", store: store(500000, 1000000),
 });
 Game.time++;
-assert(needs.roomNeeds(room).upgrader === 4, "upgrader = 4 with a fat storage");
+assert(needs.roomNeeds(room).upgrader === 3, "upgrader WORK increase scales a fat-storage target from 4 creeps to 3 (got " + needs.roomNeeds(room).upgrader + ")");
 room.storage = null;
 Game.time++;
 assert(needs.roomNeeds(room).upgrader === 1, "upgrader = 1 with no storage");
@@ -2722,12 +2722,12 @@ assert(needs.roomNeeds(room).upgrader === 3,
 Memory.rooms[room.name].autoscale.delta.upgrader = 6;
 Memory.rooms[room.name].autoscale.lastAdjustTick = Game.time - 30000;
 Game.time += 1;
-assert(needs.roomNeeds(room).upgrader === 8,
-    "steps up to upgrader.autoscaleMaxCount (8) exactly");
+assert(needs.roomNeeds(room).upgrader === 6,
+    "below RCL8, autoscale cap scales from 8 old bodies to 6 higher-WORK bodies (got " + needs.roomNeeds(room).upgrader + ")");
 Memory.rooms[room.name].autoscale.lastAdjustTick = Game.time - 30000;
 Game.time += 1;
-assert(needs.roomNeeds(room).upgrader === 8,
-    "does not grow past the cap even with the cooldown open and still eligible");
+assert(needs.roomNeeds(room).upgrader === 6,
+    "does not grow past the WORK-scaled cap even with the cooldown open and still eligible (got " + needs.roomNeeds(room).upgrader + ")");
 
 // no longer eligible (a construction site reappears) -> the SAME cooldown
 // now gives steps back one at a time, choosing upgrader because it's the
@@ -2741,12 +2741,12 @@ findMap[FIND_MY_CONSTRUCTION_SITES] = [{
 }];
 Memory.rooms[room.name].autoscale.lastAdjustTick = Game.time - 30000;
 Game.time += 1;
-assert(needs.roomNeeds(room).upgrader === 7,
-    "no longer eligible (a construction site is pending) -> steps DOWN by 1 on the next open cooldown");
+assert(needs.roomNeeds(room).upgrader === 6,
+    "no longer eligible (a construction site is pending) -> steps DOWN by 1 on the next open cooldown (got " + needs.roomNeeds(room).upgrader + ")");
 Memory.rooms[room.name].autoscale.lastAdjustTick = Game.time - 30000;
 Game.time += 1;
-assert(needs.roomNeeds(room).upgrader === 6,
-    "keeps stepping down by 1 per cooldown window while ineligible");
+assert(needs.roomNeeds(room).upgrader === 5,
+    "keeps stepping down by 1 per cooldown window while ineligible (got " + needs.roomNeeds(room).upgrader + ")");
 
 // once the accumulated delta is back to 0, it stops - never goes negative
 Memory.rooms[room.name].autoscale.delta.upgrader = 0;
@@ -3105,7 +3105,7 @@ room.storage = null;
 
 needsCfg.defaults.noStorageEconomy.enabled = true; // end of the legacy needs formula block
 
-// --- builder: closest energy wins, all types equal -------------------
+// --- builder: perishable piles precede static stores ----------------
 const builder = require(path.join(PROJECT, "src/roles/builder"));
 const nearContainer = Object.assign(new StructureContainer(), {
     id: "bc1", structureType: STRUCTURE_CONTAINER,
@@ -3133,8 +3133,8 @@ assert(
     bld.memory.stack &&
         bld.memory.stack[0] &&
         bld.memory.stack[0][0] === "GetEnergy" &&
-        bld.memory.stack[0][1] === nearContainer.id,
-    "builder takes the closest energy (container), not the far dropped pile"
+        bld.memory.stack[0][1] === farDrop.id,
+    "ARK-289 B2: builder takes a usable perishable drop before a static container"
 );
 findMap[FIND_DROPPED_RESOURCES] = [];
 
@@ -4699,6 +4699,9 @@ findMap[FIND_HOSTILE_CREEPS] = [];
     function mkTestTower(structures, storage, energy) {
         let repaired = null;
         towerMod.resetRepairScan();
+        // These cases exercise repair priority during defense; the peaceful repair cap has its own case.
+        Memory.rooms.TestRoom = Memory.rooms.TestRoom || {};
+        Memory.rooms.TestRoom.defenseActive = true;
         testObjects = {};
         structures.forEach((s) => { testObjects[s.id] = s; });
         if (!Game.getObjectById.towerTestWrapper) {
@@ -14369,14 +14372,14 @@ function mineralStore(resources, freeCap) {
             return l.actions.join();
         };
         const picks = [runPick(), runPick(), runPick()];
-        assert(searches === 1 && picks.every((a) => a === "withdraw:lStorage:energy"),
-            "0188: a looter keeps its pile instead of re-searching (" + searches + " searches, " + picks.join(" ") + ")");
+        assert(searches === 0 && picks.every((a) => a === "withdraw:lStorage:energy"),
+            "0188: an adjacent cached pile is kept without a path search (" + searches + " searches, " + picks.join(" ") + ")");
         const fullStore = enemyStorage.store;
         enemyStorage.store = { energy: 0, Z: 0 };
         lootDrops = [{ id: "lDrop0188", resourceType: "Z", amount: 40, pos: pos(22) }];
         const replaced = runPick();
-        assert(searches === 2 && replaced === "pickup:lDrop0188",
-            "0188: an emptied pile is replaced at once (" + searches + " searches, " + replaced + ")");
+        assert(searches === 0 && replaced === "pickup:lDrop0188",
+            "0188: an emptied pile is replaced at once, with no path search for adjacent loot (" + searches + " searches, " + replaced + ")");
         enemyStorage.store = fullStore;
         lootDrops = [];
         delete REG.lStorage;
@@ -19362,6 +19365,7 @@ require("./transitSafetyCases")(PROJECT, assert);
 require("./claimRouteCases")(PROJECT, assert);
 require("./claimDiagnosticsCases")(PROJECT, assert);
 require("./keeperTransitCases")(PROJECT, assert);
+require("./builderPileCases")(PROJECT, assert);
 require("./haulerCpuCases")(PROJECT, assert);
 require("./nativePathCases")(PROJECT, assert);
 require("./routingBudgetCases")(PROJECT, assert);
@@ -19392,6 +19396,7 @@ require("./listingReuseCases")(PROJECT, assert);
 require("./craftPurchaseCases")(PROJECT, assert);
 require("./craftRecoveryCases")(PROJECT, assert);
 require("./terminalIntentCases")(PROJECT, assert);
+require("./upgraderDryCases")(PROJECT, assert);
 require("./smallCpuCases")(PROJECT, assert);
 require("./terminalSendCases")(PROJECT, assert);
 require("./labPowerCases")(PROJECT, assert);
@@ -19410,6 +19415,7 @@ require("./cpuAccountingCases")(PROJECT, assert);
 require("./terminalHistoryCases")(PROJECT, assert);
 require("./terminalTelemetryCases")(PROJECT, assert);
 require("./assetStatsCases")(PROJECT, assert);
+require("./looterPileCases")(PROJECT, assert);
 require("./cpuReportCases")(PROJECT, assert);
 require("./boostFoundationCases")(PROJECT, assert);
 require("./boostPolicyCases")(PROJECT, assert);
@@ -19427,3 +19433,5 @@ require("./listingSettledCases")(PROJECT, assert);
 require("./roomMemoryCompactCases")(PROJECT, assert);
 require("./structureActiveCases")(PROJECT, assert);
 require("./towerBandCases")(PROJECT, assert);
+require("./towerPeaceCases")(PROJECT, assert);
+require("./cpuBlockCCases")(PROJECT, assert);

@@ -331,7 +331,10 @@ module.exports.loop = function () {
             // get intel for each room
             // ROADMAP 0162: own rooms are tier 0; rooms we only see (scouts, observer) tier 1
             _.forEach(Game.rooms, (r) => {
-                if (!(r.controller && r.controller.my) && !cpuTier.allows("intelRemote")) { cpuTier.skip("intelRemote"); return; }
+                const owned = r.controller && r.controller.my;
+                const knownHostiles = !owned && roomLogic.hasKnownHostiles(r);
+                if (!owned && !knownHostiles && !cpuTier.allows("intelRemote")) { cpuTier.skip("intelRemote"); return; }
+                if (!roomLogic.shouldRunIntel(r)) return;
                 guard("intel:" + r.name, () => roomLogic.getIntel(r));
             });
             // plan the city layout for each room in our empire

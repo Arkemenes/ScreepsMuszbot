@@ -13,6 +13,18 @@ const STALE_COUNTERS = [
 const purgedRooms = {};
 const enemyScanTicks = new Map(); // room name -> tick of the last hostile-structure scan
 
+function hasKnownHostiles(room) {
+    const mem = Memory.rooms && Memory.rooms[room.name];
+    return !!(mem && mem.enemies > 0);
+}
+
+// Quiet remote intel can lag by at most two ticks; owned rooms and known threats
+// are always due so defense and room economics keep reacting immediately.
+function shouldRunIntel(room) {
+    if (room.controller && room.controller.my) return true;
+    return hasKnownHostiles(room) || Game.time % 3 === 0;
+}
+
 function getIntel(room) {
     if (!Memory.rooms) {
         Memory.rooms = {};
@@ -123,4 +135,6 @@ function getIntel(room) {
     }
 }
 
+getIntel.hasKnownHostiles = hasKnownHostiles;
+getIntel.shouldRun = shouldRunIntel;
 module.exports = getIntel;

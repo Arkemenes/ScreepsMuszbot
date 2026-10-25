@@ -9,6 +9,28 @@ const resourceTiers = require("../utils/resourceTiers");
 const names = require("../utils/names");
 const config = require("../utils/config");
 const speak = require("../utils/speech");
+const cpuTier = require("../utils/cpuTier");
+
+// ROADMAP 0202: an empty upgrader with no energy rechecks after five ticks.
+const idleChecks = {}; // creep name -> { tick, room }
+let idleChecksGc = 0;
+
+function idleSkip(creep) {
+    const every = cpuTier.scaled("upgrader.idleRecheckTicks", 5);
+    if (!(every > 1)) return false;
+    const mark = idleChecks[creep.name];
+    return !!mark && mark.room === creep.room.name && Game.time >= mark.tick && Game.time - mark.tick < every;
+}
+
+function markIdle(creep) {
+    idleChecks[creep.name] = { tick: Game.time, room: creep.room.name };
+    if (Game.time - idleChecksGc >= 300 || Game.time < idleChecksGc) {
+        idleChecksGc = Game.time;
+        Object.keys(idleChecks).forEach((name) => {
+            if (!Game.creeps[name] || Game.time - idleChecks[name].tick > 50) delete idleChecks[name];
+        });
+    }
+}
 
 function abandonUnsafeLinkLoad(creep) {
     if (creep.getState() !== "GetEnergy" || !creep.memory.stack) return false;
@@ -86,6 +108,7 @@ var roleUpgrader = {
         // Get Energy. A hauler or bootstrap heading for the same pile outranks
         // an upgrader while the room still wants spawn / extensions filled.
         if (creep.store[RESOURCE_ENERGY] == 0) {
+            const skipSearch = idleSkip(creep);
             const link = creep.pos.findClosestByRange(
                 roomCache.myStructures(creep.room),
                 {
@@ -99,6 +122,7 @@ var roleUpgrader = {
                 }
             );
             if (link) {
+                delete idleChecks[creep.name];
                 reservations.claim(creep, link.id);
                 creep.pushState("GetEnergy", link.id);
 
@@ -108,6 +132,15 @@ var roleUpgrader = {
                 return;
             }
 
+            if (skipSearch) {
+                const waitLink = receivingLink(creep.room, creep.pos);
+                if (waitLink && !creep.pos.inRangeTo(waitLink, 1)) {
+                    creep.moveTo(waitLink, { range: 1 });
+                }
+                return;
+            }
+            delete idleChecks[creep.name];
+
             let resource = creep.pos.findClosestByPath(FIND_DROPPED_RESOURCES, {
                 filter: (r) =>
                     r.resourceType === RESOURCE_ENERGY &&
@@ -116,6 +149,7 @@ var roleUpgrader = {
                     !isDangerous(r.pos, creep.room),
             });
             if (resource) {
+                delete idleChecks[creep.name];
                 reservations.claim(creep, resource.id);
                 creep.pushState("GetEnergy", resource.id);
 
@@ -143,17 +177,21 @@ var roleUpgrader = {
             let structure =
                 reservations.economyStable(creep.room) ||
                 resourceTiers.controllerCritical(creep.room)
-                    ? creep.pos.findClosestByPath(FIND_STRUCTURES, {
-                          filter: (s) =>
-                              (s.structureType == STRUCTURE_STORAGE ||
-                                  s.structureType == STRUCTURE_CONTAINER) &&
-                              s.store[RESOURCE_ENERGY] >= 50 &&
-                              reservations.available(creep, s) >= 50 &&
-                              !isDangerous(s.pos, creep.room),
-                      })
+                    ? creep.pos.findClosestByPath(
+                          roomCache.structuresByType(creep.room, STRUCTURE_STORAGE).concat(
+                              roomCache.structuresByType(creep.room, STRUCTURE_CONTAINER)
+                          ),
+                          {
+                              filter: (s) =>
+                                  s.store[RESOURCE_ENERGY] >= 50 &&
+                                  reservations.available(creep, s) >= 50 &&
+                                  !isDangerous(s.pos, creep.room),
+                          }
+                      )
                     : null;
 
             if (structure) {
+                delete idleChecks[creep.name];
                 reservations.claim(creep, structure.id);
                 creep.pushState("GetEnergy", structure.id);
 
@@ -168,6 +206,7 @@ var roleUpgrader = {
             // last resort: mine a nearby source
             const nearbyFullSource = findNearbyFullSource(creep);
             if (nearbyFullSource) {
+                delete idleChecks[creep.name];
                 creep.pushState("GetEnergy", nearbyFullSource.id);
 
                 if (!creep.invokeState()) {
@@ -175,6 +214,8 @@ var roleUpgrader = {
                 }
                 return;
             }
+
+            markIdle(creep);
 
             // room is dry - wait next to a receiving link (usually our own
             // controller link) for the network to fill it
@@ -211,11 +252,16 @@ var roleUpgrader = {
     // returns an object with the data to spawn a new creep
     spawnData: function (room) {
         let name = names.generate("upgrader");
-        let body = scaledBody(room, [WORK, CARRY, MOVE]);
+        const unit = room.controller && room.controller.level < 8
+            ? [WORK, WORK, CARRY, MOVE]
+            : [WORK, CARRY, MOVE];
+        let body = scaledBody(room, unit);
         let memory = { role: "upgrader" };
 
         return { name, body, memory };
     },
 };
 
+roleUpgrader.idleSkip = idleSkip;
+roleUpgrader.markIdle = markIdle;
 module.exports = roleUpgrader;
