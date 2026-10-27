@@ -1022,7 +1022,7 @@ assert(planStore.getPlan("Wmig") === null,
     assert(drawn === 3 && imported.length === 1, "ARK-116: a new plan object is drawn afresh even off the redraw grid");
     delete Game.rooms.Wvis;
 
-    // ROADMAP 0190: preview frequency by bucket band - critical off, low 1/3, normal and full every tick
+    // ROADMAP 0190/0205: preview frequency by bucket band - critical off, low/normal 1/3, full every tick
     const tier = require(path.join(PROJECT, "src/utils/cpuTier"));
     const savedBucket = Game.cpu.bucket, savedTime = Game.time;
     const shown = {};
@@ -1036,7 +1036,7 @@ assert(planStore.getPlan("Wmig") === null,
         }
     }
     Game.cpu.bucket = savedBucket; Game.time = savedTime; tier.reset();
-    assert(shown.critical === 0 && shown.low === 5 && shown.normal === 15 && shown.full === 15,
+    assert(shown.critical === 0 && shown.low === 5 && shown.normal === 5 && shown.full === 15,
         "0190: the plan preview shows by bucket band (" + JSON.stringify(shown) + ")");
 }
 
@@ -2666,6 +2666,32 @@ findMap[FIND_DROPPED_RESOURCES] = [];
 Game.time++;
 assert(needs.roomNeeds(room).builder === 0,
     "builder = 0 when the room has no pickable energy");
+
+const foreignBuilderStorage = Object.assign(new Structure(), {
+    id: "foreign-builder-storage", structureType: STRUCTURE_STORAGE, my: false,
+    owner: { username: "OldOwner" }, store: store(500000, 1000000),
+    pos: new RoomPosition(40, 40, "W1N1"),
+});
+findMap[FIND_STRUCTURES].push(foreignBuilderStorage);
+room.storage = foreignBuilderStorage;
+Game.time++;
+assert(needs.roomNeeds(room).builder === 1,
+    "0203: accessible foreign room.storage energy makes a builder wanted");
+const foreignBuilderRampart = Object.assign(new Structure(), {
+    id: "foreign-builder-rampart", structureType: STRUCTURE_RAMPART, my: false,
+    owner: { username: "OldOwner" }, isPublic: false, pos: foreignBuilderStorage.pos,
+});
+findMap[FIND_STRUCTURES].push(foreignBuilderRampart);
+Game.time++;
+assert(needs.roomNeeds(room).builder === 0,
+    "0203: foreign room.storage behind a private rampart does not admit a builder");
+foreignBuilderRampart.isPublic = true;
+Game.time++;
+assert(needs.roomNeeds(room).builder === 1,
+    "0203: a public rampart restores the foreign storage population budget");
+findMap[FIND_STRUCTURES] = findMap[FIND_STRUCTURES].filter((s) => s !== foreignBuilderRampart);
+room.storage = null;
+findMap[FIND_STRUCTURES] = findMap[FIND_STRUCTURES].filter((s) => s !== foreignBuilderStorage);
 
 findMap[FIND_MY_CONSTRUCTION_SITES] = _.range(10).map((i) => ({
     structureType: "extension", progress: 0, progressTotal: 3000,
@@ -13768,6 +13794,7 @@ function mineralStore(resources, freeCap) {
             find: upFind([link]),
         });
         const creep = mkUpCreep(upRoom);
+        creep.pos = new RoomPosition(25, 23, "UpTiersRoom");
         creep.withdraw = (target) => {
             creep.withdrawnFrom = target && target.id;
             return OK;
@@ -19367,6 +19394,9 @@ require("./claimDiagnosticsCases")(PROJECT, assert);
 require("./keeperTransitCases")(PROJECT, assert);
 require("./builderPileCases")(PROJECT, assert);
 require("./haulerCpuCases")(PROJECT, assert);
+require("./cpuHeadroomCases")(PROJECT, assert);
+require("./foreignStorageCases")(PROJECT, assert);
+require("./creepEnergyStateCases")(PROJECT, assert);
 require("./nativePathCases")(PROJECT, assert);
 require("./routingBudgetCases")(PROJECT, assert);
 require("./movementCpuCases")(PROJECT, assert);
@@ -19386,6 +19416,7 @@ require("./experimentCases")(PROJECT, assert);
 require("./terminalReportCases")(PROJECT, assert);
 require("./extractorEconomicsCases")(PROJECT, assert);
 require("./boostBreakevenCases")(PROJECT, assert);
+require("./energyReadinessTimeCases")(PROJECT, assert);
 require("./linkBatchCases")(PROJECT, assert);
 require("./statsCpuCases")(PROJECT, assert);
 require("./boostExecutorCases")(PROJECT, assert);
@@ -19435,3 +19466,4 @@ require("./structureActiveCases")(PROJECT, assert);
 require("./towerBandCases")(PROJECT, assert);
 require("./towerPeaceCases")(PROJECT, assert);
 require("./cpuBlockCCases")(PROJECT, assert);
+require("./upgraderDemandCases")(PROJECT, assert);

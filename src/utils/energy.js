@@ -55,6 +55,29 @@ const salvage = require("./salvage");
 const roomCache = require("./roomCache");
 const combat = require("./combat");
 
+// Link ownership/type is static during a tick. Share this classification
+// between callers so every hauler does not rescan all owned structures.
+let ownedLinksTick = -1;
+let ownedLinksByRoom = {};
+
+function ownedLinks(room) {
+    if (ownedLinksTick !== Game.time) {
+        ownedLinksTick = Game.time;
+        ownedLinksByRoom = {};
+    }
+    if (ownedLinksByRoom[room.name]) return ownedLinksByRoom[room.name];
+
+    const all = [];
+    const collectors = [];
+    const receiving = [];
+    for (const structure of roomCache.myStructures(room)) {
+        if (structure.structureType !== STRUCTURE_LINK) continue;
+        all.push(structure);
+        (structure.isCollector() ? collectors : receiving).push(structure);
+    }
+    return (ownedLinksByRoom[room.name] = { all, collectors, receiving });
+}
+
 function findNearbyFullSource(creep) {
     const freeCapacity = creep.store.getFreeCapacity(RESOURCE_ENERGY);
     if (!freeCapacity) return null;
@@ -70,14 +93,8 @@ function findNearbyFullSource(creep) {
 // true when the room runs both collector links (next to a source) and
 // non-collector links (the receiving end of the link network)
 function hasLinkNetwork(room) {
-    const links = _.filter(
-        roomCache.myStructures(room),
-        (s) => s.structureType === STRUCTURE_LINK
-    );
-    if (links.length < 2) return false;
-
-    const collectors = links.filter((link) => link.isCollector()).length;
-    return collectors > 0 && collectors < links.length;
+    const links = ownedLinks(room);
+    return links.all.length >= 2 && links.collectors.length > 0 && links.receiving.length > 0;
 }
 
 // A non-collector (receiving) link - where energy arrives from the source
@@ -86,10 +103,7 @@ function hasLinkNetwork(room) {
 // so hungry haulers/builders don't steal the upgrader's supply.
 function receivingLink(room, pos, opts) {
     opts = opts || {};
-    let links = _.filter(
-        roomCache.myStructures(room),
-        (l) => l.structureType === STRUCTURE_LINK && !l.isCollector()
-    );
+    let links = ownedLinks(room).receiving.slice();
     if (opts.awayFromController && room.controller) {
         const away = _.filter(
             links,

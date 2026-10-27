@@ -23,6 +23,7 @@ function report(roomName) {
         const skill = pc.powers && pc.powers[generate], generation = info(generate);
         const amount = skill && generation && generation.effect && generation.effect[skill.level - 1];
         return { name: pc.name, className: pc.className, level: pc.level, room: pc.room && pc.room.name || null,
+            state: Memory.powerCreeps && Memory.powerCreeps[pc.name] && Memory.powerCreeps[pc.name].state || null,
             shard: pc.shard || null, ticksToLive: pc.ticksToLive || null, spawnCooldownTime: pc.spawnCooldownTime || null,
             ops: stock(pc, ops), idealOpsPer1000Ticks: amount && generation.cooldown ? amount * 1000 / generation.cooldown : 0,
             powers: Object.fromEntries(Object.entries(pc.powers || {}).map(([id, value]) => [id, { level: value.level, cooldown: value.cooldown }])) };
@@ -41,7 +42,7 @@ function report(roomName) {
     });
     const gpl = Game.gpl || {};
     const meter = Memory.stats && Memory.stats.cpu && Memory.stats.cpu.meter;
-    return { version: 1, tick: Game.time, mode: "read-only", automatedOperatorImplemented: false,
+    return { version: 1, tick: Game.time, mode: "read-only", automatedOperatorImplemented: true,
         gpl: { level: gpl.level === undefined ? null : gpl.level, progress: gpl.progress === undefined ? null : gpl.progress,
             progressTotal: gpl.progressTotal === undefined ? null : gpl.progressTotal },
         cpu: { limit: Game.cpu.limit, bucket: Game.cpu.bucket, publishedUsed: meter && meter.used !== undefined ? meter.used : null },
@@ -62,7 +63,7 @@ function report(roomName) {
             .filter((chain) => chain.inventory && chain.inventory.uncertainProduction ||
                 chain.queue && chain.queue[chain.qi || 0] && chain.queue[chain.qi || 0].run && chain.queue[chain.qi || 0].run.uncertain)
             .map((chain) => ({ id: chain.id || chain.key, room: chain.room })),
-        blockers: ["live-cpu-unverified", "48h-baseline-unverified", "shared-ops-budget-unverified", "lifecycle-not-implemented"] };
+        blockers: ["live-cpu-unverified", "48h-baseline-unverified", "shared-ops-budget-unverified"] };
 }
 global.powerStatus = (roomName) => JSON.stringify(report(roomName), null, 2);
 module.exports = { report };

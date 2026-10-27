@@ -1,5 +1,21 @@
 # Architecture — estado atual
 
+## Upgrader sob demanda: diagnóstico observe-only (0209 / ARK-204)
+
+`utils/upgraderDemand.observe` roda após as deduções de `needs.coverWithHelpers` e registra somente leitura em `Memory.stats.rooms[name].upgraderDemand` (`legacyTarget === spawnTarget` sempre, motivo `mode`/`reasons` explícitos; nunca altera `wanted` nem invalida caches). A evidência sobe da camada existente: `energyLedger.tickUpgradeRoles` (view read-only das estimativas de upgrade por role no tick; ledger desligado ou falha retornam `status` `off`/`fault` com `roles: null`, nunca zero observado, e creep sem role vai para o bucket `_unknown`, que impede `complete`) e `energyReport.report().upgrade` (agrega por role `actions/unknown/zeroEffect/limites de energia` sobre ticks atribuídos, com `offTicks`/`faultTicks`/`gapTicks` separados e `complete` exigindo atribuição total) — o delta observado do controller fica em `report().controller`, indisponível por mudança de RCL/reset/snapshots incompatíveis e atribuído a nenhum role. População e conversão continuam lendo o target legado; cap e redução permanecem bloqueados por motivos explícitos até T5/T6.
+
+## Operador: seleção de poder e estado (0208 / ARK-203)
+
+`powerCreeps/operator.run` aplica o gate safe antes de qualquer poder. Uma operação ao alcance usa sozinha o intent de poder daquele tick; durante movimento/retirada ou sem operação pronta, pode gerar OPS. Operador sem poderes aprendidos informa `waiting:levels`, preservando renew/segurança. `powerStatus` expõe o estado real e reconhece o lifecycle implementado; investimento/CPU/ops continuam sem aceite implícito. Snapshot GET de 26/10: GPL1, progresso400/3000, operador nível0/powers vazio e power0 no storage/terminal/power spawn de W7N49; não há recurso para evolução. Não foi introduzida compra automática de power.
+
+## Evidência temporal de energia (0206 / ARK-203)
+
+`energyReport.evidence(sala, janela)` mantém no heap blocos contíguos com início, fim real e contagem. A janela temporal termina na última observação da sala; freshness continua limitado a um tick. Interseções contam a cobertura exata, preservando gaps e um bloco de borda. `readinessContext` usa essa view e as seis subjanelas com a mesma âncora. Gasto/WORK e taxas de estoque mantêm seus agregados e snapshots reais, sem interpolação. Isso corrige o veto permanente aos boosts causado por `toTick` apontar ao início de blocos de dez ticks. Revisão Alethe e regressão integrada locais; aplicação de boost e impacto de CPU live exigem aceite separado.
+
+## Aplicação e recuperação de boosts (0207 / ARK-203)
+
+`boostLogistics.applicationAuthorization` revalida registro canônico, owner, sessão, prazo, habilitação, pin e lab no ponto de movimento/aplicação, somente para reserva própria preparada. Não recalcula economia a cada tick. `boostExecutor.tick` reconcilia recibos antes de avaliar habilitação de novos planos; cancelamento e takeover preservam recibos submetidos até conciliação. Pin manual permanece e recebe a custódia após confirmação. Owner/lab ausente encerra como incerto e libera compromisso de readiness. Regressões usam o registro canônico real, inclusive quando a manutenção é pulada.
+
 ## Prioridade labs/terminal (0150, 17/10/2026)
 
 Parcial local: terminalPowerCost compartilha fator de OPERATE_TERMINAL entre deals de terminalOps, swing e cotação de relay; custo econômico é separado de requiredEnergy bruto para claims/fuel. Pending guarda fator para liquidação após reset/expiração. Sends agora conciliam intent/parcial antes de contabilizar; efeitos concorrentes não atribuíveis marcam economia incompleta e suspendem novos gastos. Não há operador econômico habilitado por esta entrega. labReactionAmount integra quantidade/expiração/caudas strict no modelo/runtime/executor/ledger; somente efeito reconhecido é permitido. powerStatus é sob demanda, sem observador por tick. [Pacote e teste live pendente](../docs/pacote-power-compatibilidade-2026-10-17.md). [Decisão, orçamento conjunto de ops e gate de CPU](../docs/prioridade-labs-terminal-2026-10-17.md). reuseOrderBook permanece true por padrão; false explícito é respeitado.
@@ -180,6 +196,12 @@ profiler.wrap →
 
 `guard(label, fn)` faz try/catch para que uma falha nunca aborte o tick. O
 profiler só carrega quando `Memory.settings.profiler` está setado.
+
+Os estados compartilhados de creep ficam em `src/prototypes/creep.js`. Em
+`GetEnergy`, movimento até o alvo ocorre em um tick separado da coleta; a
+reserva `memory.loadTarget` persiste durante o percurso e é liberada quando a
+tarefa termina ou o alvo some. Cada fonte recebe no máximo uma intent de
+`harvest` por tick (ROADMAP 0204).
 
 ## Modules
 
@@ -805,6 +827,7 @@ Medição e validação (tudo no heap, nada por tick em Memory):
   `cpu.accounting` (janela no heap que recomeça a cada global reset e fica inflada pelo aquecimento pós-deploy).
 - `utils/structureActive.js` (ROADMAP 0199): `isActive(structure)` com cache na heap por id (chave: nível/dono do controller + contagem do tipo via `roomCache.structuresByType` + identidade do método; TTL de segurança 1500). Usado por `labReactions.execute`, `structures/link.js` e `labReport`; o `isActive()` do motor varre os objetos da sala a cada chamada.
 - `utils/cpuTier.js` (ROADMAP 0162, ARK-198): faixa do CPU bucket por tick (critical <1000, low <3000, normal, full ≥9500; histerese ±250). Subir de faixa também exige a última janela do `cpuMeter` `cpu.bands.exitHeadroom` (3) abaixo do limite; descer nunca é segurado (ROADMAP 0201: sem isso o bucket serrava 750↔1250, depois 2750↔3250); `market` é tier 2. `guard()` só roda o label se o tier dele (`cpu.tiers`) couber na faixa: critical T0, low T0–1, normal T0–2, full T0–3. Label fora da tabela roda. Na faixa full, `cpuTier.scaled()` encurta intervalos e aumenta orçamentos listados em `cpu.boost` (observer explora todo tick); nas faixas critical/low faz o inverso com `cpu.shed` (needs.cacheTicks ×3, rechecks ociosos de hauler/builder, observer). Na faixa critical (ARK-235): hauler ocioso mantém o recheck mesmo com spawn com fome (`cpu.idleSkipWhenHungry`), nenhum looter novo (`cpu.pauseLootersInCritical`), sala sem obra nem reparo crítico não quer builder (`cpu.dropIdleBuilderInCritical`) e o piso de hauler mineral cai (`cpu.dropMineralHaulerInCritical`). `main.js` mede creeps e estruturas com um cronômetro de volta (um `getUsed` por item, `cpuMeter.batch` nas mesmas chaves `roles`/`creepRooms`/`structures`, try/catch por item como o `guard`; ROADMAP 0202), e o loop de estruturas despacha pelo `utils/structureIndex` (ids no heap só dos tipos com lógica, rebuild a cada `structures.indexTicks` 25, já se um id some, todo tick com `defenseActive`). `cpu.throttle` (builder/upgrader 1 tick em 2 abaixo da faixa full; o looter saiu em 2026-10-25 — trabalho dele é andar, pular tick não poupava intents e só dividia a velocidade por dois) nunca pula um creep em tile de borda (ROADMAP 0195: o motor devolve quem fica no tile de saída, e a paridade prendia o creep entre duas salas). Publica `cpu.band`/`cpu.bandLevel`/`cpu.skipped`.
+- `planner.visualizeEveryByBand.normal` (0205/ARK-289) agora é 3 por padrão; override explícito e `0` continuam válidos. `energy.ownedLinks(room)` classifica links próprios uma vez por sala/tick na heap e atende `hasLinkNetwork()`/`receivingLink()`, mantendo os filtros de controller e perigo. `hauler.pickLoadNow()` seleciona sem pathfinding somente quando há um container de origem elegível adjacente; os demais casos mantêm `findClosestByPath()`. Smoke/build locais passaram; ganho live aguarda sincronização e janela de medição.
 - `utils/probe.js`: contador de "mesma entrada que a chamada anterior" (`terminalOps.listResidual`, `labPolicy.assignments`).
 - `utils/shadowBudget.js` e `test/equivalence/compare.js`: sombra live opcional (teto de CPU) e oráculo offline de equivalência.
 - `utils/cpuAudit.js` (`cpuAuditMemory`, `cpuAuditRoomFields`) e `utils/ordersAudit.js` (`ordersAudit`: taxa estimada, idade e distância ao
@@ -1392,3 +1415,8 @@ historyDirty antes da cadência. Sucesso/reset limpam prioridade temporária.
 `boostPolicy`/`operationalReadiness` são cálculos puros sob demanda, sem coletor implícito. `boostConstants` lê constantes nativas na fronteira da decisão. `boostLogistics` mantém preparação física no registro canônico labBoostReservations (funding por sourceId, shipments por creepId, generation/session e deadlines). `terminalClaims` e `resourcePolicy` descontam as localizações corretas, inclusive com stockPolicy off; hauler executa boostFeed com confirmação deferida e dedup via census. Coleta normal de energia preserva prioridade e pode revogar preparação. Main guarda manutenção por sala antes de craft/creeps somente quando existe o campo de reserva; recuperação roda mesmo off/reset. Cleanup não libera lab incompatível por timeout.
 
 Console: boostEvaluate/boostPrepare/boostCancel, além de boostPreview. Preparação opt-in, uma sala/builder e estoque próprio; nenhum intent automático de boost/compra, nenhum desvio de spawn/role. `boostConfirmation` é núcleo puro testado, ainda fora do bundle de runtime e sem executor consumidor. Readiness de combustível/canais futuros e contexto observado seguem incompletos; não confundir quote com admissão. Detalhes: [pacote0149-B](../docs/pacote-boost-2026-10-16.md).
+## Storage estrangeiro recuperável (0203 / ARK-236)
+
+Follow-up26/10: `rooms/needs.pickableEnergy` também aplica `salvage.excludeProtected` antes de contar o storage canônico; privado não admite builder, público mantém admissão. Alethe e regressão red→green confirmam o caso. LiveW4N48 mostra economia ativa e progresso do controller, sem provar cada retirada individual.
+
+`GameRoom.storage` é o storage oficial da sala mesmo quando `my === false`. `utils/roomStorage` centraliza essa referência para estoque, reservas, política de economia e destinos. `energyPiles`, builders, upgraders e haulers podem retirar energia; ramparts estrangeiros não públicos ainda bloqueiam a retirada conforme o engine. `rooms/needs` usa essa energia para admitir builder. `npx grunt` gerou o bundle e o copiou para a pasta local do cliente Screeps em 2026-10-26; confirmação live da regra 0203 após sincronização/publicação permanece pendente.

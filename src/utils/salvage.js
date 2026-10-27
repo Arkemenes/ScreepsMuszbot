@@ -5,7 +5,7 @@ const roomCache = require("./roomCache");
 function excludeProtected(objects, room) {
     const hostileRamparts = roomCache
         .structuresByType(room, STRUCTURE_RAMPART)
-        .filter((rampart) => !rampart.my);
+        .filter((rampart) => !rampart.my && !isPublic(rampart));
     if (!hostileRamparts.length) return objects;
 
     return objects.filter((object) => {
@@ -16,6 +16,10 @@ function excludeProtected(objects, room) {
                 rampart.pos.y === object.pos.y
         );
     });
+}
+
+function isPublic(rampart) {
+    return typeof rampart.isPublic === "function" ? rampart.isPublic() : !!rampart.isPublic;
 }
 
 // Salvage goes to what disappears first: a dropped resource decays every

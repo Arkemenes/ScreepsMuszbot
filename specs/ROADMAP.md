@@ -35,18 +35,25 @@ detalhe.
 
 | #    | Feature | Status | Notas |
 |------|---------|--------|-------|
+| 0209 | [Upgrader sob demanda com evidência atribuída](features/0209-on-demand-upgrader/spec.md) | in-progress | ARK-204: desenho Alethe revisado; primeira tranche atribui estimativas de upgrade por role e mantém target legado. Cap exige prova marginal e separação spawn/conversão; média de utilização não autoriza redução. **T4 concluído (26/10):** tranche de observação validada offline (smoke 13556 `ok`, 0 FAIL, check/grunt 162 módulos/graphify verdes; revisão job-13 itens 1–4 aplicados). Falta T5 — nova janela live representativa — e T6 permanece sem cap autorizado. |
+| 0208 | [Operador: intent único e ociosidade explícita](features/0208-operator-power-intents/spec.md) | done (local) | ARK-203: GPL1 já alocado ao operador nível0; W7N49 sem power e powers vazio. Um usePower/tick, safe antes da geração, waiting:levels e diagnóstico atualizado. Smoke13.518/check4JS, grunt161 e revisão Alethe verdes; copiado ao cliente, aplicação live não demonstrada. |
+| 0207 | [Autorização e confirmação de boost](features/0207-boost-application-lifecycle/spec.md) | done (local) | ARK-203: validação barata antes do intent e reconciliação independente de flag; recibo preservado no cancelamento/takeover. Smoke13.511, check4JS, grunt161 módulos e revisão Alethe verdes; copiado ao cliente, aplicação live pendente. |
+| 0206 | [Evidência temporal de energia compatível com readiness](features/0206-energy-report-readiness-time/spec.md) | done (local) | ARK-203: bloqueio de boosts reproduzido por dois workers Alethe; timestamp real e cobertura exata por interseção de blocos, sem aumentar amostragem. Smoke13.498, check6JS, grunt161 módulos e graphify verdes; revisão Alethe aprovada. Copiado ao cliente; aplicação de boost e CPU live pendentes. |
+| 0205 | [Folga de CPU: primeira tranche segura](features/0205-cpu-headroom-first-tranche/spec.md) | done | ARK-289: preview normal1/3, links por sala/tick e container único adjacente sem pathfinding. Revisão Alethe/check/smoke/grunt/graphify verdes. Janela83891352–83891411 sem reset: script15,469, accountingwarm18,992, bucket2949. Sem atribuição de ganho isolado; longo prazo na ARK-203. |
+| 0204 | [Recuperação do estado de coleta de energia](features/0204-creep-energy-state-recovery/spec.md) | done (local) | Todos os papéis compartilhavam `runGetEnergy`: fora de alcance a função movia e tentava coletar no mesmo tick, descartando a tarefa; fonte adjacente recebia duas intents `harvest` e a segunda retornava `ERR_BUSY`. Agora mantém tarefa/reserva durante a viagem, colhe uma vez e libera a reserva ao encerrar. Smoke/check/build locais; sem publicação live. Issue não criada: limite gratuito de issues do Linear. |
 | 0195 | [Throttle de role nunca pula creep na borda](features/0195-throttle-edge/spec.md) | done (local) | Live 2026-10-23: looter preso W9N49↔W9N50 — com `cpu.throttle` (1 tick em 2) a chegada no tile de saída caía no tick pulado e o motor o devolvia, sempre na mesma paridade. `main.js`: creep em x/y 0 ou 49 nunca é pulado. Smoke13223 verde. |
 | 0196 | [Venda encerrada não fica presa na Memory](features/0196-settled-listing-prune/spec.md) | done (local) | Live 2026-10-23: 31 vendas finais (47 KB, ~15% da Memory) presas com `halted: "unconfirmed-create"` — a limpeza apaga `marketOrderId` e o `observe()` seguinte lia isso como criação não confirmada; o prune protege `halted`. `listingLifecycle.observe` ignora operação final com cancelamento confirmado e cura o halt antigo. |
 | 0197 | [Memory.rooms mais enxuta](features/0197-room-memory-compact/spec.md) | done (local) | Live 2026-10-23: `Memory.rooms` 84 KB em 526 salas. `enemyScanTick` (11 KB, só cadência) vai para a heap; `my: false` e `controllerLevel: 0` deixam de ser gravados (leitores usam truthiness / `|| 0`); memoryCleanup apaga os antigos. ~18 KB a menos. |
 | 0198 | [Squad sem troca de lugar](features/0198-squad-stable-slots/spec.md) | done (local) | Live 2026-10-23: squad trocando de posição sem avançar. Slots iam para os seguidores pela ordem fixa do roster: numa curva ou troca block↔column eles cruzavam. `squad.js`: slot por distância, mantido enquanto a formatura não muda; atrasado mira a próxima posição do líder e usa `move()` a uma tile. |
 | 0199 | [Cache de isActive() para labs e links](features/0199-isactive-cache/spec.md) | done (local) | Live 2026-10-23: 22 labs ~1 CPU/tick sem nenhuma reação — `labReactions.execute` chamava `isActive()` (varre os objetos da sala no motor) 3× por lab de saída por tick. `utils/structureActive`: resposta na heap por id, chave RCL + contagem do tipo + método. |
 | 0200 | [Torre só repara o crítico com bucket baixo](features/0200-tower-critical-only/spec.md) | done (local) | Live 2026-10-23: 17 torres ~6,5 repairs/tick (~1,3 CPU só de intents) com bucket <1000. `tower.js`: nas faixas critical/low (`cpu.towerCriticalOnlyMaxBand`) só tier crítico. Também spans `hauler.loadEnergy.craftGate`/`.move` para separar o custo do load dos haulers. |
-| 0201 | [Folga de CPU para o bucket encher](features/0201-cpu-bucket-headroom/spec.md) | done (local) | Live 2026-10-24: bucket preso em 725↔1250 (histerese de critical), base ≈ 20 CPU. B: sair de critical exige o meter `cpu.bands.exitHeadroom` abaixo do limite; A: `market` (getAllOrders sem filtro, até 19 CPU) vira tier 2; C: observer/miner mais baratos. D: save do histórico do market no teto não refaz o stringify todo tick; gate de folga em toda subida de faixa; torre só repara tudo na full. ARK-272. |
-| 0202 | [Reduções de CPU da auditoria](features/0202-cpu-audit-reductions/spec.md) | in progress | Live base 2026-10-25: 19,59/tick contra 20, bucket 1746. A/B1/B2/C implementados localmente; smoke e grunt verdes. C aumenta WORK por upgrader abaixo de RCL8 e escalona intel remota sem hostis. Deploy e medição live por janela pendentes; avaliar também a urgência de envios pequenos do B1. ARK-289. |
+| 0201 | [Folga de CPU para o bucket encher](features/0201-cpu-bucket-headroom/spec.md) | done | Aceite live 2026-10-26: bucket 3319, script 16,93 (<17); ARK-272..275/285 fechadas, sustentação na ARK-203. Live 2026-10-24: bucket preso em 725↔1250 (histerese de critical), base ≈ 20 CPU. B: sair de critical exige o meter `cpu.bands.exitHeadroom` abaixo do limite; A: `market` (getAllOrders sem filtro, até 19 CPU) vira tier 2; C: observer/miner mais baratos. D: save do histórico do market no teto não refaz o stringify todo tick; gate de folga em toda subida de faixa; torre só repara tudo na full. ARK-272. |
+| 0202 | [Reduções de CPU da auditoria](features/0202-cpu-audit-reductions/spec.md) | done (código) | ARK-289 encerrada após revisão Alethe e janela inicial pós-sync sem reset, script15,469/accountingwarm18,992. Blocos A/B1/B2/C e testes/build entregues. Sustentabilidade e urgência de envios pequenos B1 permanecem acompanhamento na ARK-203. |
+| 0203 | [Usar energia de storage estrangeiro em sala própria](features/0203-foreign-storage-energy/spec.md) | done | ARK-236: storage oficial independente do dono, helper cobre slots após chegar; população também exclui estoque sob rampart privado. Smoke13.520/check/build e revisão Alethe verdes. LiveW4N48 controller5560→6266, builder/upgraders ativos, storage922044 nas stats; atribuição individual de retiradas não presumida. |
 | 0194 | [Entrega de energia de creep para creep no caminho](features/0194-energy-handoff/spec.md) | done (local) | Pedido do usuário 2026-10-23: hauler/remoteHauler/looter com energia indo a storage/container entrega a builder/upgrader/helper vazio colado (`utils/handoff.js`), sem desvio; só quando o `transfer` ao depósito deu fora de alcance; lista de workers vazios 1×/sala/tick do census; span `handoff` conta as trocas; `handoff.enabled`/`minAmount` (50). Smoke13222 verde. |
 | 0193 | [Beco sem saída só marcado quando a sala confirma](features/0193-confirmed-dead-ends/spec.md) | done (local) | Pedido do usuário 2026-10-23 ("a marcação incorreta precisa ser corrigida"): W8N49/W6N49/W10N48 abertas e marcadas por heurística. `retreatFrom` só compartilha a marca se um flood-fill da posição do creep (terreno + estruturas) não alcança saída para outra sala além da anterior; senão só o `_routeAvoid` do creep. Funções de custo nunca bloqueiam a sala onde o creep está (defenderStriker preso na borda de W10N48 com caminho vazio). Console `clearRouteDeadEnds()`. Smoke13219 verde. |
 | 0192 | [Vizinha de sala minha nunca é beco sem saída](features/0192-dead-end-next-to-mine/spec.md) | done (local) | Live 2026-10-23: W8N49 e W6N49, únicas saídas de W7N49 (norte/sul parede), marcadas `routeDeadEndUntil` (0076) → grafo sem saída, looters/helpers parados em casa ~1000 ticks. `routing.bordersMine`: vizinha de sala minha não é marcada e marca existente é apagada na leitura. Remarcação falsa logo após `clearRouteDeadEnd`: looter vazio morrendo alternava destino na fronteira (`mustHeadHome` relativo à sala atual) e `isBouncing` culpava W8N49 — `_routeTrail` agora zera com o destino e looter vazio sem vida para ida e volta se recicla. Smoke13215 verde. |
-| 0191 | [Helpers grandes para salas pequenas](features/0191-big-helpers-for-small-rooms/spec.md) | done (local) | Live 2026-10-23: W4N49+W9N49 = 17 creeps de 3–12 partes (>1/3 da população). `rooms/helping.js`: sala RCL≥7 com storage ≥50k mantém `helpers.perRoom` (1) helper de 48 partes (W16C16M16) em sala minha com capacidade <1800 até 4 salas; reposição antecipada (viagem + spawn); WORK do helper desconta vagas locais de upgrader/builder; alvo a mais de ~3 salas (`helpers.renew` "far", padrão) usa modo renew: helper viaja vazio uma vez (até 10 salas) e é renovado no spawn da sala ajudada abaixo de 300 de vida, a mãe só repõe se o renew falhar. `cpuMeter` ganha `creepRooms` (CPU de creep por sala). Smoke13211 verde; aceite live pendente. |
+| 0191 | [Helpers grandes para salas pequenas](features/0191-big-helpers-for-small-rooms/spec.md) | done (local) | Live 2026-10-23: W4N49+W9N49 = 17 creeps de 3–12 partes (>1/3 da população). `rooms/helping.js`: sala RCL≥7 com storage ≥50k mantém `helpers.perRoom` (1) helper de 48 partes (W16C16M16) em sala minha com capacidade <1800 até 4 salas; reposição antecipada (viagem + spawn); WORK desconta vagas locais só depois que o helper chega à sala, mantendo builder/upgrader local durante a viagem; alvo a mais de ~3 salas (`helpers.renew` "far", padrão) usa modo renew: helper viaja vazio uma vez (até 10 salas) e é renovado no spawn da sala ajudada abaixo de 300 de vida, a mãe só repõe se o renew falhar. `cpuMeter` ganha `creepRooms` (CPU de creep por sala). Smoke13211 + regressão W4N48; aceite live pendente. |
 | 0190 | [Preview do plano conforme o bucket](features/0190-plan-preview-by-bucket/spec.md) | done (local) | Pedido do usuário 2026-10-23: em vez de `planVisual(false)`, `planner.visualizeEveryByBand` mostra o preview 1 tick a cada N por faixa — critical 0 (desligado), low 3, normal e full todo tick; sai o tier `planPreview` (0162). Smoke13201 verde; sem deploy. |
 | 0189 | [Looter coleta no caminho](features/0189-looter-way-pickup/spec.md) | done (local) | Pedido do usuário 2026-10-23: a caminho do saque, looter com espaço pega drop/tombstone/ruína a até `loot.wayPickupRange` (10) tiles (decai primeiro, depois o mais perto), fora da sala alvo e de salas próprias; vale na ida 0184 e nos elos vazios da 0187. `0` desliga. Smoke13200 verde; sem deploy. |
 | 0188 | [CPU de looters, saque de batalha e cadência do terminal](features/0188-looter-and-cadence-cpu/spec.md) | done (local) | Live 2026-10-23: média17,8/warm19,1, bucket ~3000 subindo ~0,5/tick. `remotes.roomDistance` no heap por `routing.roomDistanceTicks` (1500; era por tick); looter mantém o alvo de coleta por `loot.pileRepickTicks` (10) sem `findClosestByPath` todo tick, `lootablePiles`/`looters` uma vez por tick; `hauler.battlefieldLoot` uma vez por sala/tick e vazio reaproveitado por `hauler.battlefieldLootIdleTicks` (5); `terminalOps.tickInterval` 5→10. Craft ficou todo tick (ARK-128). `planVisual(false)` no console é com o usuário. Smoke13200 verde; ganho live pendente. |
@@ -224,31 +231,31 @@ detalhe.
 
 ## Fila atual
 
-0171/ARK-217 e 0169/ARK-215 foram implementadas e validadas localmente nesta
-rodada. A fila abaixo mantém suas dependências e prioridades existentes; as
-duas mudanças ainda precisam entrar no bundle publicado para afetar o shard.
+Ordem retomada pelo usuário em 26/10/2026: Alethe em todo item, um item por vez.
+O Linear prevalece sobre status históricos deste índice. 0077/ARK-10 e o núcleo
+de terminal/balanceamento já foram entregues; não reiniciar por notas antigas.
 
-1. **0077 — Roteamento estrutural multi-sala (`in-progress`)**
-  - reproduzir o stall sem depender de `move()`/passo cacheado;
-  - identificar por que a CostMatrix conhecida não impede a falha do caminho
-    nativo;
-  - corrigir e adicionar uma assertion de regressão antes de fechar a feature.
-2. **0079 — Grafana stats (`in-progress`)**
-  - finalizar `persistent.lastMemoryReset` com canário sem falso positivo;
-  - decidir e implementar `rooms.<room>.compoundsT3`;
-  - atualizar os critérios restantes e criar `plan.md`/`tasks.md` para o
-    trecho complexo.
-3. **0011 — Build & tooling (`spec`)**
-  - revisar a spec e criar `plan.md`/`tasks.md` antes de implementar.
-4. **0098 — Operações de terminal (`planned`)**
-  - implementar API, estados, logística de hauler e execução de mercado;
-  - cobrir recebimentos e observabilidade no smoke.
-5. **0097 — Balanceamento entre salas (`done`)**
-  - concluído após a API 0098;
-  - smoke cobre reservas, taxa, escolha, idempotência e observabilidade.
-
-Features `0001`–`0096`, exceto 0077 e 0079, estão concluídas. Não entram novamente na
-fila por terem notas históricas de follow-up já resolvidas.
+1. **Boosts/power — ARK-203:** investigação inicial concluída; 0206–0208
+   corrigem readiness temporal, lifecycle de boost e intent/safe do operador.
+   Builds locais copiados ao cliente. Aguardar aplicação/retorno/CPU live.
+   Operador level0 existe, mas GPL1 está alocado e W7N49 não tem power físico.
+   Sem compras de power por este pacote. Extrapolação econômica por lab exige
+   follow-up próprio, sem prometer rendimento a partir de cobertura bounded.
+2. **CPU — ARK-289, 0202/0205 concluídos:** janela inicial sem reset
+   script15,469/accountingwarm18,992 registrada. Longo prazo na ARK-203;
+   sem atribuição causal isolada num bundle misto.
+3. **Logística — ARK-236/286 concluídos:** correções0203/0204 e gate de
+   população sob storage privado revisados/testados. W4N48 voltou a trabalhar;
+   retirada individual e trânsito prolongado continuam acompanhamento.
+4. **Aceites prolongados — ARK-203:** piloto de população/boost, labs/terminal
+   48h, listagens 7 dias e dependências externas. Ausência de recurso/incidente
+   não vira aceite; registrar impedimento e seguir item independente.
+5. **População/economia — atual ARK-204:** evidência observacional0209;
+   cap/piloto dependem de nova prova marginal. Depois ARK-205
+   (aquisição/distribuição econômica); ARK-206 quando o consumidor exigir
+   readiness ampliado. Spec/review/plan/tasks antes de implementação.
+6. **Combate/expansão — Backlog:** ARK-216, ARK-227/228, ARK-214; depois
+   corredores/ofensiva ARK-29/31. Tooling ARK-9 continua baixa prioridade.
 
 ## Ideias futuras (ainda sem spec)
 

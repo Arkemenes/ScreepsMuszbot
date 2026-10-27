@@ -38,6 +38,22 @@ function effectFor(state, action, base, need) {
     return Math.min(need, Math.floor(effect));
 }
 
+// Unknown actions keep lower 0; an upper that cannot be shown is flagged, never summed as a number.
+function addUpgrade(roles, role, amount, effect, lower, upper, reasons) {
+    const key = typeof role === "string" && role ? role : "_unknown";
+    const entry = roles[key] || (roles[key] = { actions: 0, unknown: 0, zeroEffect: 0, energy: 0, effect: 0,
+        energyLower: 0, energyUpper: 0, upperUnavailable: 0, reasons: {} });
+    entry.actions++;
+    entry.energy += amount;
+    entry.effect += effect;
+    entry.energyLower += lower;
+    if (Number.isFinite(upper)) entry.energyUpper += upper;
+    else entry.upperUnavailable++;
+    if (!effect) entry.zeroEffect++;
+    if (reasons.length) entry.unknown++;
+    for (const reason of reasons) entry.reasons[reason] = (entry.reasons[reason] || 0) + 1;
+}
+
 function create(tick) {
     const identities = new Map();
     const states = [];
@@ -180,20 +196,22 @@ function create(tick) {
                 energy = Math.max(0, energy - amount);
                 const category = action === "repair" ? target.type === STRUCTURE_RAMPART ? "repairRampart"
                     : target.type === STRUCTURE_WALL ? "repairWall" : "repairNormal" : action;
-                const room = rooms[state.room] || (rooms[state.room] = { categories: {}, effects: { build: 0, repair: 0, upgrade: 0 }, unknown: 0, actions: 0 });
+                const room = rooms[state.room] || (rooms[state.room] = { categories: {}, effects: { build: 0, repair: 0, upgrade: 0 }, unknown: 0, actions: 0, upgradeRoles: {} });
                 room.categories[category] = (room.categories[category] || 0) + amount;
                 room.effects[action] += effect;
                 room.actions++;
                 if (localReasons.length) room.unknown++;
-                if (includeEvents) {
+                if (includeEvents || action === "upgrade") {
                     const upperPower = action === "repair" ? Math.ceil(Math.min(state.work * REPAIR_POWER, target.need) * REPAIR_COST)
                         : action === "build" ? Math.min(state.work * BUILD_POWER, target.need)
                         : target.blocked ? 0 : Math.min(state.work * UPGRADE_CONTROLLER_POWER, target.limit === null ? Infinity : target.limit);
-                    events.push({ originTick: tick, entityId: state.id, room: state.room, role: state.role, action,
+                    const lower = localReasons.length ? 0 : amount;
+                    const upper = localReasons.length ? Math.min(state.capacityKnown ? state.capacity : Infinity, upperPower) : amount;
+                    // 0209: upgrade estimates per role, same bounds as the events; a missing role has its own bucket
+                    if (action === "upgrade") addUpgrade(room.upgradeRoles, state.role, amount, effect, lower, upper, localReasons);
+                    if (includeEvents) events.push({ originTick: tick, entityId: state.id, room: state.room, role: state.role, action,
                         energyEstimate: amount, effectEstimate: effect, quality: localReasons.length ? "unknown" : "estimated",
-                        reason: localReasons.join(","), energyLower: localReasons.length ? 0 : amount,
-                        energyUpper: localReasons.length ? Math.min(state.capacityKnown ? state.capacity : Infinity, upperPower) : amount,
-                        order: slot.order });
+                        reason: localReasons.join(","), energyLower: lower, energyUpper: upper, order: slot.order });
                 }
             }
         }

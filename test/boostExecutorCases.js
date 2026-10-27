@@ -9,7 +9,8 @@ module.exports = function (project, assert) {
     const readinessContext = require(src("readinessContext")), labReservations = require(src("labReservations"));
     const original = { byRole: census.creepsByRole, byType: roomCache.structuresByType, snapshot: market.snapshot,
         reserve: logistics.reserve, freeLab: logistics.freeLab, enabled: logistics.enabled, cancel: logistics.cancel,
-        build: breakeven.buildContext, spend: readinessContext.validateAndSpend, all: labReservations.all };
+        build: breakeven.buildContext, spend: readinessContext.validateAndSpend, all: labReservations.all,
+        authorize: logistics.applicationAuthorization };
     try {
         global.LAB_BOOST_MINERAL = 30; global.LAB_BOOST_ENERGY = 20;
         global.Memory = { settings: {}, rooms: { BR: {} } };
@@ -31,6 +32,7 @@ module.exports = function (project, assert) {
         let freeLab = true;
         logistics.freeLab = () => freeLab;
         logistics.enabled = () => true;
+        logistics.applicationAuthorization = () => ({ ok: Memory.settings.boost.enabled !== false, reason: "disabled" });
         const records = {};
         labReservations.all = () => records;
         Memory.rooms.BR.labBoostReservations = records;
@@ -99,6 +101,11 @@ module.exports = function (project, assert) {
         Game.time++;
         creep.body = creep.body.map((p, i) => (i < 5 ? Object.assign({}, p, { boost: "LH" }) : p));
         lab.store = { LH: 0, energy: 0 };
+        Memory.settings.boost.enabled = false;
+        ex.tick(room);
+        assert(records.lab1.confirmation === "confirmed" && records.lab1.state === "draining" && boostCalls.length === 1,
+            "0207 confirm while disabled: tick reconciles a submitted application even with boost off");
+        delete Memory.settings.boost.enabled;
         ex.confirm(room);
         assert(records.lab1.confirmation === "confirmed" && records.lab1.partsConfirmed === 5 && cancels.slice(-1)[0] === "applied" &&
             records.lab1.state === "draining" && Memory.rooms.BR.boostApplied.parts === 5,
@@ -116,6 +123,7 @@ module.exports = function (project, assert) {
     } finally {
         census.creepsByRole = original.byRole; roomCache.structuresByType = original.byType; market.snapshot = original.snapshot;
         logistics.reserve = original.reserve; logistics.freeLab = original.freeLab; logistics.enabled = original.enabled; logistics.cancel = original.cancel;
+        logistics.applicationAuthorization = original.authorize;
         breakeven.buildContext = original.build; readinessContext.validateAndSpend = original.spend; labReservations.all = original.all;
         if (saved.mineral === undefined) delete global.LAB_BOOST_MINERAL; else global.LAB_BOOST_MINERAL = saved.mineral;
         if (saved.energy === undefined) delete global.LAB_BOOST_ENERGY; else global.LAB_BOOST_ENERGY = saved.energy;

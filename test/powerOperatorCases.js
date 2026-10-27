@@ -78,6 +78,13 @@ module.exports = function (project, assert) {
         op.run(pc, Memory.powerCreeps[name]);
         assert(calls.includes("power:5:out1") && Memory.powerCreeps[name].lastOperate.lab === "out1",
             "0150 operated levels and shared inputs: OPERATE_LAB on the running reaction's output lab");
+        assert(calls.filter((c) => c.indexOf("power:") === 0).length === 1,
+            "0208 one power intent: an executable lab operation does not overwrite GENERATE_OPS in the same tick");
+        pc.pos.near = false; calls.length = 0;
+        op.run(pc, Memory.powerCreeps[name]);
+        assert(calls.includes("power:1") && calls.includes("move") && calls.filter((c) => c.indexOf("power:") === 0).length === 1,
+            "0208 one power intent: walking to a lab can still generate ops without a conflicting power");
+        pc.pos.near = true;
         lab.effects = [{ effect: 5, ticksRemaining: 900 }]; calls.length = 0;
         op.run(pc, Memory.powerCreeps[name]);
         assert(!calls.some((c) => c.indexOf("power:5") === 0), "0150 operated levels and shared inputs: an operated lab is not re-applied before its effect expires");
@@ -85,7 +92,25 @@ module.exports = function (project, assert) {
         op.run(pc, Memory.powerCreeps[name]);
         assert(Memory.powerCreeps[name].state === "safe:threat" && !calls.some((c) => c.indexOf("power:5") === 0),
             "0150 operator safe lifecycle: under threat the operator only keeps safe (no economic power)");
+        assert(!calls.some((c) => c.indexOf("power:") === 0), "0208 safe means no power: threat also prevents generation");
         delete Memory.rooms.PR.enemies;
+        Memory.settings.power = { operator: { enabled: false } }; calls.length = 0;
+        op.run(pc, Memory.powerCreeps[name]);
+        assert(!calls.some((c) => c.indexOf("power:") === 0) && Memory.powerCreeps[name].state === "safe:off",
+            "0208 safe means no power: explicit off prevents all powers");
+        pc.ticksToLive = 400; calls.length = 0;
+        op.run(pc, Memory.powerCreeps[name]);
+        assert(calls.includes("renew") && !calls.some((c) => c.indexOf("power:") === 0),
+            "0208 safe renewal: disabled economy still renews a managed operator");
+        pc.ticksToLive = 4000;
+        Memory.settings.power.operator.enabled = true; Game.cpu.bucket = 0; calls.length = 0;
+        op.run(pc, Memory.powerCreeps[name]);
+        assert(!calls.some((c) => c.indexOf("power:") === 0) && Memory.powerCreeps[name].state === "safe:bucket",
+            "0208 safe means no power: low bucket preserves safety only");
+        Game.cpu.bucket = 9000; pc.powers = {}; pc.level = 0; Game.gpl.level = 1; calls.length = 0;
+        op.run(pc, Memory.powerCreeps[name]);
+        assert(Memory.powerCreeps[name].state === "waiting:levels" && !calls.length && op.freeLevels() === 0,
+            "0208 waiting for levels: GPL1 level0 with no powers is explained without fictional activity");
         delete Game.powerCreeps[name];
         Game.time += 10;
         op.manage();

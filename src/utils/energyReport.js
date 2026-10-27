@@ -111,13 +111,15 @@ function observe() {
         creepsCpu += between - mark;
         const ring = rings[name] || (rings[name] = []);
         let sample = ring[ring.length - 1];
-        if (!sample || Game.time - sample.t >= block) {
+        if (!sample || Game.time - sample.t >= block || sample.last !== Game.time - 1) {
             sample = { t: Game.time, n: 0, spend: {}, roles: {}, workers: 0, workersActing: 0, stored: storedEnergy(room),
                 level: room.controller && room.controller.level,
                 progress: room.controller && room.controller.progress,
-                progressTotal: room.controller && room.controller.progressTotal };
+                progressTotal: room.controller && room.controller.progressTotal,
+                upgrade: { ok: 0, off: 0, fault: 0, roles: {}, reasons: {} } };
             ring.push(sample);
-            while (ring[0].t <= Game.time - keep) ring.shift();
+            // Retain the boundary block for exact temporal coverage, not action proration.
+            while (ring.length > 1 && ring[0].last <= Game.time - keep) ring.shift();
         }
         sample.n++;
         sample.workers += workers;
@@ -128,6 +130,11 @@ function observe() {
             const sum = sample.roles[role] || (sample.roles[role] = [0, 0]);
             sum[0] += roles[role][0]; sum[1] += roles[role][1];
         }
+        // A throwing accessor still classifies the tick (as fault), so attributed + off + fault = n.
+        let upgradeView = null;
+        try { upgradeView = energyLedger.tickUpgradeRoles(name); } catch (e) { upgradeView = null; }
+        foldUpgrade(sample.upgrade, upgradeView);
+        sample.last = Game.time;
         sampleCpu += Game.cpu.getUsed() - between;
     }
     cpuMeter.add("spans", "energyReport.creeps", creepsCpu, 1);
@@ -138,6 +145,73 @@ function observe() {
         if (lastAuto >= 0) for (const room of Game.myRooms || []) console.log(line(report(room.name, every)));
         lastAuto = Game.time;
     }
+}
+
+// 0209: one tick of role-attributed upgrade estimates into a block. Off/fault ticks are counted,
+// never folded as zero activity.
+const upgradeKeys = ["actions", "unknown", "zeroEffect", "energy", "effect", "energyLower", "energyUpper", "upperUnavailable"];
+function foldUpgrade(block, view) {
+    if (!view || view.status !== "ok") { if (view && view.status === "off") block.off++; else block.fault++; return; }
+    block.ok++;
+    for (const role in view.roles) {
+        const from = view.roles[role];
+        const to = block.roles[role] || (block.roles[role] = { actions: 0, unknown: 0, zeroEffect: 0, energy: 0, effect: 0,
+            energyLower: 0, energyUpper: 0, upperUnavailable: 0 });
+        for (const key of upgradeKeys) to[key] += from[key] || 0;
+        for (const reason in from.reasons) block.reasons[reason] = (block.reasons[reason] || 0) + from.reasons[reason];
+    }
+}
+
+// 0209: per-role upgrade estimates over the attributed ticks only. Temporal coverage (report
+// coverage/gapTicks) and attribution completeness (off/fault/unknown/unbounded) are separate.
+function upgradeEvidence(samples, observed) {
+    const out = { kind: "estimated", attributedTicks: 0, offTicks: 0, faultTicks: 0, gapTicks: 0, complete: false, reasons: {}, roles: {} };
+    if (!samples.length) return out;
+    const roles = {};
+    for (const s of samples) {
+        const u = s.upgrade;
+        if (!u) continue;
+        out.attributedTicks += u.ok; out.offTicks += u.off; out.faultTicks += u.fault;
+        for (const reason in u.reasons) out.reasons[reason] = (out.reasons[reason] || 0) + u.reasons[reason];
+        for (const role in u.roles) {
+            const to = roles[role] || (roles[role] = { actions: 0, unknown: 0, zeroEffect: 0, energy: 0, effect: 0,
+                energyLower: 0, energyUpper: 0, upperUnavailable: 0 });
+            for (const key of upgradeKeys) to[key] += u.roles[role][key];
+        }
+    }
+    // gapTicks counts only unobserved ticks between the first and last block; missing ticks at the
+    // window start show in coverage, not here.
+    out.gapTicks = samples[samples.length - 1].last - samples[0].t + 1 - observed;
+    const ticks = out.attributedTicks;
+    // Complete only when every observed tick was attributed (no off/fault/unclassified tick).
+    let clean = ticks > 0 && ticks === observed && !out.offTicks && !out.faultTicks;
+    for (const [role, r] of Object.entries(roles)) {
+        // _unknown energy is credited to no role: never complete, even with tight bounds.
+        if (r.unknown || r.upperUnavailable || (role === "_unknown" && r.actions)) clean = false;
+        out.roles[role] = { actions: r.actions, unknownActions: r.unknown, zeroEffectActions: r.zeroEffect,
+            upperUnavailable: r.upperUnavailable,
+            energyPerTick: ticks ? r.energy / ticks : null, effectPerTick: ticks ? r.effect / ticks : null,
+            energyLowerPerTick: ticks ? r.energyLower / ticks : null,
+            energyUpperPerTick: ticks && !r.upperUnavailable ? r.energyUpper / ticks : null };
+    }
+    out.complete = clean;
+    return out;
+}
+
+// 0209: observed controller progress between two real block snapshots, never split by role.
+// Unavailable across an RCL change, at RCL8, with fewer than two snapshots (reset) or incompatible ones.
+function controllerDelta(samples) {
+    const out = { available: false, reason: null, fromTick: null, toTick: null, ticks: null, delta: null, perTick: null };
+    const first = samples[0], last = samples[samples.length - 1];
+    if (!first || last.t <= first.t) { out.reason = "insufficient-snapshots"; return out; }
+    if (samples.some((s) => s.level === 8)) { out.reason = "rcl8"; return out; }
+    if (samples.some((s) => s.level !== first.level)) { out.reason = "rcl-change"; return out; }
+    const delta = last.progress - first.progress;
+    if (!Number.isFinite(delta) || delta < 0 || last.progressTotal !== first.progressTotal) { out.reason = "incompatible-snapshots"; return out; }
+    out.available = true;
+    out.fromTick = first.t; out.toTick = last.t; out.ticks = last.t - first.t;
+    out.delta = delta; out.perTick = delta / out.ticks;
+    return out;
 }
 
 // Read-only: callers within a tick share the returned object.
@@ -155,9 +229,11 @@ function buildReport(roomName, want) {
     const observed = samples.reduce((sum, s) => sum + s.n, 0);
     const out = { room: roomName, requestedTicks: want, observedTicks: observed,
         coverage: observed / want, fromTick: samples.length ? samples[0].t : null,
-        toTick: samples.length ? samples[samples.length - 1].t : null,
+        toTick: samples.length ? samples[samples.length - 1].last : null,
         spend: {}, spendPerTick: 0, utilization: {}, storedDelta: null, incomeProxyPerTick: null,
         rcl: null, kind: "estimated", actions: null };
+    out.upgrade = upgradeEvidence(samples, observed);
+    out.controller = controllerDelta(samples);
     if (!samples.length) return out;
     let spend = 0, workers = 0, workersActing = 0;
     const work = {};
@@ -213,17 +289,36 @@ function line(r) {
         (r.rcl && r.rcl.etaTicks ? "; RCL" + (r.rcl.level + 1) + " em ~" + r.rcl.etaTicks + "t" : "");
 }
 
-// 0157 T1: net stored-energy rate per subwindow of the last incomeWindowTicks, oldest first:
+// Temporal evidence is anchored to the last real observation; freshness is checked separately.
+// Blocks are contiguous, so intersections count actual observations without interpolating actions.
+function evidence(roomName, n) {
+    const want = Math.max(1, Math.floor(Number(n) || windowTicks()));
+    const ring = rings[roomName] || [];
+    const end = ring.length ? ring[ring.length - 1].last : null;
+    const start = end === null ? null : end - want;
+    const observed = end === null ? 0 : coveredTicks(ring, start, end);
+    return { observedTick: end === null ? -1 : end, fromTick: start === null ? null : start + 1,
+        toTick: end, observedTicks: observed, coverage: observed / want };
+}
+
+function coveredTicks(ring, start, end) {
+    let count = 0;
+    for (const sample of ring) count += Math.max(0, Math.min(sample.last, end) - Math.max(sample.t, start + 1) + 1);
+    return count;
+}
+
+// 0157 T1: net stored-energy rate per subwindow ending at the last observation, oldest first:
 // [{ fromTick, toTick, observedTicks, coverage, rate }] - rate is null without two blocks in it.
 function subwindowRates(roomName, windowT, subT) {
     const win = Math.max(1, Math.floor(Number(windowT || config.get("readiness.incomeWindowTicks", 600))));
     const sub = Math.max(1, Math.floor(Number(subT || config.get("readiness.subwindowTicks", 100))));
     const ring = rings[roomName] || [];
     const out = [];
-    for (let start = Game.time - win; start < Game.time; start += sub) {
-        const end = Math.min(Game.time, start + sub);
+    const through = ring.length ? ring[ring.length - 1].last : Game.time;
+    for (let start = through - win; start < through; start += sub) {
+        const end = Math.min(through, start + sub);
         const samples = ring.filter((s) => s.t > start && s.t <= end);
-        const observed = samples.reduce((sum, s) => sum + s.n, 0);
+        const observed = coveredTicks(ring, start, end);
         const first = samples[0], last = samples[samples.length - 1];
         out.push({ fromTick: start + 1, toTick: end, observedTicks: observed, coverage: observed / (end - start),
             rate: samples.length > 1 && last.t > first.t ? (last.stored - first.stored) / (last.t - first.t) : null });
@@ -253,9 +348,22 @@ function summary(roomName, n) {
         incomeProxyPerTick: round(r.incomeProxyPerTick), storedDelta: r.storedDelta, utilization,
         rclEtaTicks: r.rcl ? r.rcl.etaTicks : null,
         actions: r.actions ? { build: round(r.actions.build, 3), repair: round(r.actions.repair, 3), upgrade: round(r.actions.upgrade, 3),
-            occupancy: round(r.actions.occupancy, 3), workerWork: round(r.actions.workerWorkTicks / Math.max(1, r.observedTicks), 1) } : null };
+            occupancy: round(r.actions.occupancy, 3), workerWork: round(r.actions.workerWorkTicks / Math.max(1, r.observedTicks), 1) } : null,
+        upgrade: upgradeSummary(r, round) };
+}
+
+// 0209: compact role estimates [energy, effect, lower, upper|null] per tick, unknown actions apart
+function upgradeSummary(r, round) {
+    const u = r.upgrade, roles = {};
+    for (const [role, v] of Object.entries(u.roles)) {
+        roles[role] = { e: round(v.energyPerTick), x: round(v.effectPerTick), lo: round(v.energyLowerPerTick),
+            hi: round(v.energyUpperPerTick), unknown: v.unknownActions, unbounded: v.upperUnavailable };
+    }
+    return { complete: u.complete ? 1 : 0, ticks: u.attributedTicks, offTicks: u.offTicks, faultTicks: u.faultTicks,
+        gapTicks: u.gapTicks, roles, controllerPerTick: round(r.controller.perTick),
+        controllerReason: r.controller.reason || "" };
 }
 
 function reset() { for (const name of Object.keys(rings)) delete rings[name]; lastTick = -1; lastAuto = -1; memoTick = -1; workCache.clear(); }
 
-module.exports = { observe, report, summary, context, subwindowRates, reset };
+module.exports = { observe, report, summary, context, evidence, subwindowRates, reset };

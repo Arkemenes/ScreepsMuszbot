@@ -14,6 +14,7 @@
 const config = require("../utils/config");
 const census = require("../utils/census");
 const roomCache = require("../utils/roomCache");
+const roomStorage = require("../utils/roomStorage");
 const remotes = require("./remotes");
 
 const HELPER_UNIT = [WORK, CARRY, MOVE];
@@ -37,7 +38,8 @@ function isTarget(room) {
 function canHelp(room) {
     if (!room || !room.controller || !room.controller.my) return false;
     if (room.controller.level < config.get("helpers.minMotherRcl", 7)) return false;
-    if (!room.storage || (room.storage.store[RESOURCE_ENERGY] || 0) < config.get("helpers.minMotherStorage", 50000)) {
+    const storage = roomStorage(room);
+    if (!storage || (storage.store[RESOURCE_ENERGY] || 0) < config.get("helpers.minMotherStorage", 50000)) {
         return false;
     }
     if (!roomCache.mySpawns(room).length || !quiet(room.name)) return false;
@@ -142,11 +144,13 @@ function nextTarget(motherRoom) {
     return targetsOf(motherRoom).find((t) => deficit(motherRoom, t) > 0) || null;
 }
 
-// WORK parts of the helpers working for (or on their way to) `targetName` -
-// what rooms/needs.js takes off that room's own builder/upgrader demand.
+// WORK parts of helpers physically working in `targetName`. A helper in transit
+// does not cover local worker slots yet; otherwise a long trip leaves the target
+// room with no builder/upgrader.
 function helperWork(targetName) {
     let work = 0;
     for (const c of helpersFor(targetName)) {
+        if (!c.room || c.room.name !== targetName || c.spawning) continue;
         for (const part of c.body) if (part.type === WORK) work++;
     }
     return work;

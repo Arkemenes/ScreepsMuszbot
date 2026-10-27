@@ -97,6 +97,21 @@ module.exports = function (project, assert) {
             "0191: the replacement is spawned before the current helper dies (" + fresh + ", " + dying + ")");
 
         // --- the small room's own worker slots
+        creeps = {};
+        const transitHelper = mkHelper("hlpTransitCover", "HlpNear", 1400, {
+            body: Array.from({ length: 16 }, () => ({ type: WORK })),
+        });
+        tick();
+        const transitCoverage = { upgrader: 3, builder: 1 };
+        needs.coverWithHelpers(rooms.HlpSmall, transitCoverage);
+        assert(transitCoverage.upgrader === 3 && transitCoverage.builder === 1,
+            "0191: a helper in transit does not cover local worker slots");
+        delete creeps[transitHelper.c.name];
+
+        mkHelper("hlpSmallFull", "HlpSmall", 1400, {
+            body: Array.from({ length: 16 }, () => ({ type: WORK })),
+        });
+        tick();
         const wanted = { upgrader: 3, builder: 1 };
         needs.coverWithHelpers(rooms.HlpSmall, wanted); // 16 WORK vs 2 WORK per local worker
         creeps = {};

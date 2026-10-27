@@ -35,8 +35,10 @@ sala para medir antes/depois.
   (obra → reparo → controller). Corpo sempre cheio (até 48 partes).
 - Spawn: luxo, depois de scout/raider/pioneer; não fica preso no veredito
   "nada a spawnar".
-- `rooms/needs.js` `coverWithHelpers`: WORK dos helpers cobre vagas locais de
-  upgrader e depois de builder (WORK local = capacidade/200, máx 16).
+- `rooms/needs.js` `coverWithHelpers`: WORK dos helpers presentes na sala cobre
+  vagas locais de upgrader e depois de builder (WORK local = capacidade/200,
+  máx 16). Helpers em trânsito não cobrem vagas até chegarem, para não deixar a
+  sala sem worker durante uma viagem longa.
 - Modo renew (pedido do usuário 2026-10-23, alvos longe): com `helpers.renew`
   `"far"` (padrão), um alvo cuja viagem carregada passa de
   `helpers.renewTravelTicks` (250, ~3 salas) recebe um helper com
@@ -69,7 +71,8 @@ sala para medir antes/depois.
 8. `"0191: only a renew-mode helper next to its room's spawn is renewed"`
 9. `"0191: a renew-mode helper walks to its spawn, waits, and works again once renewed or stuck"`
 10. `"0191: a far room is helped in renew mode only, and its renewing helper is replaced only once renew fails"`
-11. In-game: `creepRooms` de W4N49/W9N49 cai e a contagem de creeps delas
+11. `"0191: a helper in transit does not cover local worker slots"`
+12. In-game: `creepRooms` de W4N49/W9N49 cai e a contagem de creeps delas
    diminui ao longo de ~1 vida (os locais atuais morrem naturalmente).
 
 ## Constitution check

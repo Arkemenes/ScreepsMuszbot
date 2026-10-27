@@ -5,6 +5,7 @@ const labReservations = require("../utils/labReservations");
 const terminalClaims = require("../utils/terminalClaims");
 const boostLogistics = require("../utils/boostLogistics");
 const bootstrapStorage = require("../utils/bootstrapStorage");
+const roomStorage = require("../utils/roomStorage");
 const { receivingLink } = require("../utils/energy");
 const { planEntriesAt } = require("../utils/plan");
 const census = require("../utils/census");
@@ -614,6 +615,7 @@ function pickLoad(creep) {
 
 function pickLoadNow(creep) {
     const bigDropMin = tunables().bigDropLoad;
+    const storage = roomStorage(creep.room);
     const drops = energyDropCandidates(creep.room);
     let reservationChecks;
     const availableToWithdraw = (target) => {
@@ -623,6 +625,27 @@ function pickLoadNow(creep) {
             reservationChecks[id] = reservations.available(creep, target);
         }
         return reservationChecks[id];
+    };
+    const foreignStorages = () => salvage.excludeProtected(
+        roomCache.structuresByType(creep.room, STRUCTURE_STORAGE).filter((candidate) =>
+            candidate.my === false && candidate.owner && candidate.store && candidate.store[RESOURCE_ENERGY] > 0
+        ), creep.room
+    );
+    const foreignStorageFor = (consumer, candidates) => {
+        if (!consumer) return null;
+        const remaining = reservations.availableDeliver(creep, consumer);
+        if (remaining < 50) return null;
+        const source = creep.pos.findClosestByPath(candidates || foreignStorages(), {
+            filter: (storage) => availableToWithdraw(storage) >= 50,
+        });
+        if (!source) return null;
+        const amount = Math.min(
+            source.store[RESOURCE_ENERGY],
+            creep.store.getFreeCapacity(RESOURCE_ENERGY),
+            availableToWithdraw(source),
+            remaining
+        );
+        return amount >= 50 ? { id: source.id, act: "withdraw", amount, dest: consumer.id } : null;
     };
     let dropChecks;
     const eligibleDrop = (resource, minimum) => {
@@ -721,6 +744,7 @@ function pickLoadNow(creep) {
         "hauler.pickLoad.essentialCheck",
         () => hasEssentialConsumer(creep.room)
     );
+    const storageAccessible = storage && salvage.excludeProtected([storage], creep.room).length > 0;
     if (essential) {
         const urgentLink = cpuMeter.span(
             "hauler.pickLoad.urgentLink",
@@ -732,9 +756,18 @@ function pickLoadNow(creep) {
         );
         if (urgentLink) return { id: urgentLink.id, act: "withdraw" };
 
-        if (creep.room.storage && creep.room.storage.store[RESOURCE_ENERGY] > 0 &&
-            essentialUncovered(creep, creep.room.storage)) {
-            return { id: creep.room.storage.id, act: "withdraw" };
+        if (storageAccessible && storage.store[RESOURCE_ENERGY] > 0 &&
+            essentialUncovered(creep, storage)) {
+            return { id: storage.id, act: "withdraw" };
+        }
+        const availableForeignStorages = storage ? [] : foreignStorages();
+        if (availableForeignStorages.length) {
+            const productionTargets = spawnExtNeedingEnergy(creep.room);
+            const essentialTarget = creep.pos.findClosestByRange(
+                productionTargets.length ? productionTargets : criticalTowers(creep.room)
+            );
+            const foreignEssential = foreignStorageFor(essentialTarget, availableForeignStorages);
+            if (foreignEssential) return foreignEssential;
         }
     }
 
@@ -744,12 +777,12 @@ function pickLoadNow(creep) {
     if (fundedOwner && resourceTiers.aboveReserve(creep.room)) {
         const factory = roomCache.structuresByType(creep.room, STRUCTURE_FACTORY)[0];
         const needed = factory && Math.min(transientStock.energyNeed(factory), reservations.availableDeliver(creep, factory)) || 0;
-        const source = [creep.room.storage, creep.room.terminal].find((s) => s &&
+        const source = [storage, creep.room.terminal].find((s) => s &&
             stockPolicy.consumerAvailable(creep.room, s, RESOURCE_ENERGY, fundedOwner) > 0);
         if (needed > 0 && source) {
             const q = Math.min(needed, creep.store.getFreeCapacity(RESOURCE_ENERGY),
                 stockPolicy.consumerAvailable(creep.room, source, RESOURCE_ENERGY, fundedOwner),
-                source === creep.room.storage ? Math.max(0, source.store.energy - resourceTiers.reserveFloor(creep.room)) : Infinity);
+                source === storage ? Math.max(0, source.store.energy - resourceTiers.reserveFloor(creep.room)) : Infinity);
             if (q > 0) return { id: source.id, act: "withdraw", amount: q, dest: factory.id, craftOwner: fundedOwner };
         }
     }
@@ -773,7 +806,7 @@ function pickLoadNow(creep) {
     );
     if (link) return { id: link.id, act: "withdraw" };
 
-    if (creep.room.storage && creep.room.storage.store[RESOURCE_ENERGY] > 0) {
+    if (storageAccessible && storage.store[RESOURCE_ENERGY] > 0) {
         // an optional consumer only pulls from storage while the haulers already
         // loading there don't cover it - otherwise every idle hauler withdrew a full
         // load for the same small need and all but one put it straight back
@@ -783,16 +816,23 @@ function pickLoadNow(creep) {
             if (resourceTiers.getEconomySnapshot(creep.room).state === "critical") return false;
             const optional = resourceTiers.aboveReserve(creep.room) && satisfactoryConsumer(creep);
             return !!optional && reservations.availableDeliver(creep, optional) -
-                reservations.claimedLoad(creep, creep.room.storage.id) >= 50;
+                reservations.claimedLoad(creep, storage.id) >= 50;
         };
         if (
             cpuMeter.span("hauler.pickLoad.storageEssentialCheck", () => hasEssentialConsumer(creep.room) &&
-                essentialUncovered(creep, creep.room.storage)) ||
+                essentialUncovered(creep, storage)) ||
             optionalUncovered()
         ) {
-            return { id: creep.room.storage.id, act: "withdraw" };
+            return { id: storage.id, act: "withdraw" };
         }
     }
+
+    // A foreign storage is lootable stock, not our room.storage: use it only
+    // for a specific local consumer so the cargo never gets sent back to it.
+    const optionalForeignStorages = storage ? [] : foreignStorages();
+    const optionalForeignConsumer = optionalForeignStorages.length ? satisfactoryConsumer(creep) : null;
+    const foreignOptional = foreignStorageFor(optionalForeignConsumer, optionalForeignStorages);
+    if (foreignOptional) return foreignOptional;
 
     // closest usable source container, not the one holding the most energy -
     // trekking across the room for a fuller container when a closer one has
@@ -801,13 +841,24 @@ function pickLoadNow(creep) {
     // near-empty container is better left to fill up more before someone
     // comes for it.
     const minLoad = tunables().minContainerLoad;
+    const containers = sourceContainers(creep.room);
+    const eligibleContainers = containers.filter((container) =>
+        container.store[RESOURCE_ENERGY] > minLoad &&
+        availableToWithdraw(container) >= 50
+    );
+    if (eligibleContainers.length === 1) {
+        const onlyContainer = eligibleContainers[0];
+        const adjacent = typeof creep.pos.inRangeTo === "function"
+            ? creep.pos.inRangeTo(onlyContainer, 1)
+            : Math.max(
+                Math.abs(creep.pos.x - onlyContainer.pos.x),
+                Math.abs(creep.pos.y - onlyContainer.pos.y)
+            ) <= 1;
+        if (adjacent) return { id: onlyContainer.id, act: "withdraw" };
+    }
     const container = cpuMeter.span(
         "hauler.pickLoad.containerPath",
-        () => creep.pos.findClosestByPath(sourceContainers(creep.room), {
-            filter: (c) =>
-                c.store[RESOURCE_ENERGY] > minLoad &&
-                availableToWithdraw(c) >= 50,
-        })
+        () => creep.pos.findClosestByPath(eligibleContainers)
     );
     if (container) {
         return { id: container.id, act: "withdraw" };
@@ -890,7 +941,7 @@ function deliverPickValid(creep, last) {
     const critical = criticalTowers(creep.room);
     if (last.rank === 1) return critical.some((x) => x.id === last.id);
     if (critical.length) return false;
-    const storage = creep.room.storage;
+    const storage = roomStorage(creep.room);
     if (!storage) return false;
     if (target.id !== storage.id) return false;
     return last.rank === 2 ? !resourceTiers.aboveReserve(creep.room) : resourceTiers.aboveReserve(creep.room);
@@ -918,6 +969,7 @@ function pickDeliver(creep) {
 }
 
 function pickDeliverNow(creep) {
+    const storage = roomStorage(creep.room);
     const checkedAvailability = Object.create(null);
     const availableDeliver = (candidate) => {
         const id = candidate.id;
@@ -969,15 +1021,15 @@ function pickDeliverNow(creep) {
     // reservation ledger only discounts each carrier's current target, not the rest of
     // its load) is held, not put back - the withdraw/deposit loop live on W4N49's
     // bootstrap container. Below the reserve nothing optional may take it either.
-    const fromStorage = !!creep.memory.fromStorage && !!creep.room.storage;
+    const fromStorage = !!creep.memory.fromStorage && !!storage;
     if (fromStorage && !resourceTiers.aboveReserve(creep.room)) return null;
 
     // keep a minimum emergency buffer in storage - below the reserve it
     // outranks topping towers/labs beyond their essential needs, since an
     // empty storage means the room has nothing to fall back on
-    if (creep.room.storage && !resourceTiers.aboveReserve(creep.room)) {
+    if (storage && !resourceTiers.aboveReserve(creep.room)) {
         deliverRank = 2;
-        return creep.room.storage.id;
+        return storage.id;
     }
 
     // ROADMAP 0074: a non-critical tower first, then whichever other
@@ -997,11 +1049,11 @@ function pickDeliverNow(creep) {
 
     if (
         !fromStorage &&
-        creep.room.storage &&
-        creep.room.storage.store.getFreeCapacity(RESOURCE_ENERGY) > 0
+        storage &&
+        storage.store.getFreeCapacity(RESOURCE_ENERGY) > 0
     ) {
         deliverRank = 4;
-        return creep.room.storage.id;
+        return storage.id;
     }
 
     // Last resort - nothing else in the cascade above wants this energy
@@ -1087,7 +1139,7 @@ function idleNear(creep) {
 }
 
 function idleNearNow(creep) {
-    const anchor = creep.room.storage || roomCache.mySpawns(creep.room)[0];
+    const anchor = roomStorage(creep.room) || roomCache.mySpawns(creep.room)[0];
     if (anchor && !creep.pos.inRangeTo(anchor, 3)) {
         creep.moveTo(anchor, { range: 3 });
     }
@@ -1167,8 +1219,9 @@ function mineralDeliveryTarget(room, resourceType) {
         room.terminal.store.getFreeCapacity(resourceType) > 0) {
         return room.terminal;
     }
-    if (room.storage && room.storage.store.getFreeCapacity() > 0) {
-        return room.storage;
+    const storage = roomStorage(room);
+    if (storage && storage.store.getFreeCapacity() > 0) {
+        return storage;
     }
     if (room.terminal && room.terminal.store.getFreeCapacity() > 0) {
         return room.terminal;
@@ -1185,8 +1238,9 @@ function mineralWithdrawSource(room, resourceType, owner) {
     const honorClaims = config.get("stockPolicy.enabled", true) || labReservations.warehouseClaim(room.name, resourceType) > 0;
     const available = (source) => honorClaims ?
         stockPolicy.consumerAvailable(room, source, resourceType, owner) : source.store[resourceType] || 0;
-    if (room.storage && available(room.storage) > 0) {
-        return room.storage;
+    const storage = roomStorage(room);
+    if (storage && available(storage) > 0) {
+        return storage;
     }
     if (room.terminal && available(room.terminal) > 0) {
         return room.terminal;
@@ -1469,7 +1523,7 @@ function battlefieldLootJob(room) {
         : Object.keys(pile.store).find((resource) => pile.store[resource] > 0);
     const to = config.get("stockPolicy.enabled", true)
         ? stockPolicy.destination(room, resourceType)
-        : room.storage;
+        : roomStorage(room);
     if (!to || to.store.getFreeCapacity(resourceType) <= 0) return null;
     return { kind: "battlefieldLoot", from: pile, to, dropped, resourceType };
 }
@@ -1545,11 +1599,12 @@ function runLootJob(creep) {
     const resourceType = _.findKey(creep.store, (amount) => amount > 0);
     const to = config.get("stockPolicy.enabled", true)
         ? stockPolicy.destination(creep.room, resourceType)
-        : Game.getObjectById(job.toId) || creep.room.storage;
+        : Game.getObjectById(job.toId) || roomStorage(creep.room);
     if (!to || to.store.getFreeCapacity(resourceType) <= 0) {
         // Preserve cargo and wait near storage when no safe destination exists.
-        if (creep.room.storage && !creep.pos.inRangeTo(creep.room.storage, 1)) {
-            creep.moveTo(creep.room.storage, { range: 1, reusePath: 10 });
+        const storage = roomStorage(creep.room);
+        if (storage && !creep.pos.inRangeTo(storage, 1)) {
+            creep.moveTo(storage, { range: 1, reusePath: 10 });
         }
         return;
     }
@@ -1652,25 +1707,26 @@ function pickMineralJobNow(room) {
 }
 
 function stockPolicyJob(room) {
-    if (!config.get("stockPolicy.enabled", true) || !room.storage || !room.terminal) return null;
+    const storage = roomStorage(room);
+    if (!config.get("stockPolicy.enabled", true) || !storage || !room.terminal) return null;
     const fuel = require("../utils/terminalFuel");
     const forecast = cpuMeter.span("hauler.terminalFuel", () => fuel.budget(room));
     const fuelNeed = forecast.keep - stockPolicy.value(room.terminal, RESOURCE_ENERGY) - fuel.transit(room, true);
-    if (fuelNeed > 0 && stockPolicy.value(room.storage, RESOURCE_ENERGY) > 0)
-        return { kind: "stockPolicy", resourceType: RESOURCE_ENERGY, from: room.storage, to: room.terminal, amount: fuelNeed };
+    if (fuelNeed > 0 && stockPolicy.value(storage, RESOURCE_ENERGY) > 0)
+        return { kind: "stockPolicy", resourceType: RESOURCE_ENERGY, from: storage, to: room.terminal, amount: fuelNeed };
     let roomOps, free;
     const operations = () => roomOps || (roomOps = terminalOps.activeForRoom(room.name));
-    for (const r of Object.keys(room.storage.store)) {
-        if (!(room.storage.store[r] > 0) || stockPolicy.used(room, r)) continue;
+    for (const r of Object.keys(storage.store)) {
+        if (!(storage.store[r] > 0) || stockPolicy.used(room, r)) continue;
         if (operations().some((op) => op.resourceType === r && op.haulerName)) continue;
         if (free === undefined) free = stockPolicy.terminalFree(room, undefined, forecast.keep);
         if (free > 0)
-            return { kind: "stockPolicy", resourceType: r, from: room.storage, to: room.terminal };
+            return { kind: "stockPolicy", resourceType: r, from: storage, to: room.terminal };
     }
     for (const r of Object.keys(stockPolicy.targets(room))) {
         const excess = r === RESOURCE_ENERGY ? Math.max(0, Math.min(fuel.releasable(room, forecast), terminalWithdrawable(room, forecast.keep)) - fuel.transit(room, false)) : stockPolicy.value(room.terminal, r);
-        if (excess > 0 && (r === RESOURCE_ENERGY || !operations().some((op) => op.resourceType === r)) && room.storage.store.getFreeCapacity(r) > 0)
-            return { kind: "stockPolicy", resourceType: r, from: room.terminal, to: room.storage, amount: excess };
+        if (excess > 0 && (r === RESOURCE_ENERGY || !operations().some((op) => op.resourceType === r)) && storage.store.getFreeCapacity(r) > 0)
+            return { kind: "stockPolicy", resourceType: r, from: room.terminal, to: storage, amount: excess };
     }
     return null;
 }
@@ -1718,7 +1774,7 @@ function canReceive(target, resourceType) {
 }
 
 function preserveMineralCargo(creep, resourceType) {
-    const anchor = creep.room.storage || creep.room.terminal;
+    const anchor = roomStorage(creep.room) || creep.room.terminal;
     if (!anchor) return;
     if (!creep.pos.inRangeTo(anchor, 1)) {
         creep.moveTo(anchor, { range: 1, reusePath: 10 });
@@ -1741,11 +1797,12 @@ function runMineralJob(creep) {
 function runMineralJobNow(creep) {
     const job = creep.memory.mineralJob;
     const resourceType = job.resourceType;
+    const storage = roomStorage(creep.room);
 
     if (creep.store[resourceType] > 0) {
         job.loaded = true;
         let to = Game.getObjectById(job.toId);
-        if (bootstrapStorage.isBuffer(creep.room, to) && to !== creep.room.storage) to = creep.room.storage;
+        if (bootstrapStorage.isBuffer(creep.room, to) && to !== storage) to = storage || to;
         let policyLimit = Infinity;
         if (job.kind === "boostFeed") {
             policyLimit = to && to.structureType === STRUCTURE_LAB ? boostLogistics.deliveryLimit(creep, job, to) : 0;
@@ -1756,7 +1813,7 @@ function runMineralJobNow(creep) {
             policyLimit = labReactions.deliveryLimit(creep.room.name, to, resourceType);
             if (!(policyLimit > 0)) to = mineralDeliveryTarget(creep.room, resourceType);
         }
-        if (config.get("stockPolicy.enabled", true) && to && (to === creep.room.storage || to === creep.room.terminal) && job.kind !== "stockPolicy")
+        if (config.get("stockPolicy.enabled", true) && to && (to === storage || to === creep.room.terminal) && job.kind !== "stockPolicy")
             to = stockPolicy.destination(creep.room, resourceType);
         if (!canReceive(to, resourceType)) {
             to = mineralDeliveryTarget(creep.room, resourceType);
@@ -1770,7 +1827,7 @@ function runMineralJobNow(creep) {
         // Destination and amount belong to one decision; don't repeat its forecast.
         const terminalEnergyDelivery = job.kind === "stockPolicy" && resourceType === RESOURCE_ENERGY && to === creep.room.terminal;
         const keep = terminalEnergyDelivery ? fuel.keep(creep.room) : undefined;
-        if (terminalEnergyDelivery && keep <= stockPolicy.value(to, RESOURCE_ENERGY)) to = creep.room.storage;
+        if (terminalEnergyDelivery && keep <= stockPolicy.value(to, RESOURCE_ENERGY)) to = storage;
         const max = config.get("stockPolicy.enabled", true) && to === creep.room.terminal && job.kind !== "stockPolicy" ? stockPolicy.terminalFree(creep.room) : to.store.getFreeCapacity(resourceType);
         const amount = Math.min(creep.store[resourceType], max,
             terminalEnergyDelivery && to === creep.room.terminal ? Math.max(0, keep - stockPolicy.value(to, RESOURCE_ENERGY)) : Infinity,
@@ -1831,8 +1888,9 @@ function loadEnergy(creep, src) {
 function loadEnergyNow(creep, src) {
     const target = Game.getObjectById(src.id);
     if (!target) return false;
+    const storage = roomStorage(creep.room);
     let borrowed = 0;
-    if (src.act === "withdraw" && (target === creep.room.storage || target === creep.room.terminal) &&
+    if (src.act === "withdraw" && (target === storage || target === creep.room.terminal) &&
         Object.values(Memory.craft && Memory.craft.active || {}).some((c) => c.room === creep.room.name && c.inventory)) {
         // ROADMAP 0200: spanned to tell the craft stock check apart from the walk
         const free = cpuMeter.span("hauler.loadEnergy.craftGate",
@@ -1847,7 +1905,7 @@ function loadEnergyNow(creep, src) {
     reservations.claim(creep, src.id);
     // ARK-286: cargo drawn from storage never goes back to it (pickDeliverNow holds it
     // instead); a later load from anywhere else makes the cargo depositable again
-    if (target === creep.room.storage) creep.memory.fromStorage = true;
+    if (target === storage) creep.memory.fromStorage = true;
     else delete creep.memory.fromStorage;
     if (src.dest) creep.memory.forcedDeliver = src.dest;
     if (src.craftOwner) { creep.memory.fundedCraft = src.craftOwner; reservations.claimDeliver(creep, src.dest); }
@@ -2060,12 +2118,13 @@ var hauler = {
             return;
         }
         let id;
+        const storage = roomStorage(creep.room);
         if (
             creep.memory.forcedDeliver === "storage" &&
-            creep.room.storage &&
-            creep.room.storage.store.getFreeCapacity(RESOURCE_ENERGY) > 0
+            storage &&
+            storage.store.getFreeCapacity(RESOURCE_ENERGY) > 0
         ) {
-            id = creep.room.storage.id;
+            id = storage.id;
         } else if (creep.memory.fundedCraft && creep.memory.fundedCraft === craftOwner(creep.room, "factory") &&
             !essentialConsumer(creep) && resourceTiers.aboveReserve(creep.room) && Game.getObjectById(creep.memory.forcedDeliver) &&
             transientStock.energyNeed(Game.getObjectById(creep.memory.forcedDeliver)) > 0) {
@@ -2079,7 +2138,7 @@ var hauler = {
             // one recycles from here too (its load drops on the tombstone by the spawn)
             if (noStorageEconomy.isExcessHauler(creep, roomNeeds(creep.room).hauler)) {
                 // ARK-286: a held storage load goes back before the hauler is recycled
-                const storage = creep.room.storage;
+                const storage = roomStorage(creep.room);
                 if (creep.memory.fromStorage && storage && storage.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
                     delete creep.memory.fromStorage;
                     return;
@@ -2146,6 +2205,8 @@ var hauler = {
     spawnExtNeedingEnergy,
     labFactoryPowerSpawnNeedingEnergy,
     nonCollectorLinksWithEnergy,
+    // Exposed for focused offline regression coverage.
+    pickLoadNow,
 };
 
 module.exports = hauler;

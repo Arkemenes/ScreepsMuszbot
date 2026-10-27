@@ -128,13 +128,18 @@ function prepared(r, lab) {
 
 // true when the builder spent its tick on the boost (walking to the lab or being boosted)
 function claim(creep) {
-    if (config.get("boost.enabled", true) === false) return false;
     const own = ownedBy(creep);
     if (!own) return false;
     const [labId, r] = own;
     if (r.state !== "reserved" && r.state !== "loading") return false;
     const lab = Game.getObjectById(labId);
     if (!lab || !prepared(r, lab)) return false; // not ready: keep working, never wait
+    const authorization = logistics.applicationAuthorization(creep.room, lab, creep, r);
+    if (!authorization.ok) {
+        logistics.cancel(creep.room, labId, authorization.reason);
+        readinessContext.release(creep.room.name, "boost:" + (r.ownerCreepName || creep.name));
+        return false;
+    }
     if (!creep.pos.isNearTo(lab)) { creep.moveTo(lab, { range: 1, reusePath: 10 }); return true; }
     const k = constants.current();
     const receipt = confirmation.capture(creep.body, r.compound, r.bodyPartsCount,
@@ -150,12 +155,13 @@ function claim(creep) {
 
 function confirm(room) {
     for (const [labId, r] of ownRecords(room)) {
-        if (r.state !== "applying" || !(r.appliedTick < Game.time)) continue;
+        if (r.state !== "applying" && r.state !== "confirming" || !(r.appliedTick < Game.time)) continue;
         const creep = Game.getObjectById(r.ownerCreepId) || Game.creeps[r.ownerCreepName];
         const lab = Game.getObjectById(labId);
         if (!creep || !lab) {
             r.confirmation = "uncertain"; r.state = "loading"; delete r.receipt;
             logistics.cancel(room, labId, "applied-owner-or-lab-missing");
+            readinessContext.release(room.name, "boost:" + (r.ownerCreepName || ""));
             continue;
         }
         const result = confirmation.reconcile(r.receipt, creep.body,
@@ -194,8 +200,8 @@ function tick(room) {
     if (next === undefined) next = nextPlan[room.name] = Game.time + offsetOf(room.name, every);
     // idle rooms (no record to confirm, no plan due) cost nothing
     if (Game.time < next && !hasRecords(room)) return;
-    if (config.get("boost.enabled", true) === false || !logistics.enabled(room)) return;
     confirm(room);
+    if (config.get("boost.enabled", true) === false || !logistics.enabled(room)) return;
     if (Game.time < next) return;
     const result = plan(room);
     const blocked = result && (result.reason === "no-candidate-builder" || result.reason === "no-free-lab");

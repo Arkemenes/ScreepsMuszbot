@@ -207,6 +207,21 @@ function events() { ensureTick(); return resolvedWork(true).events.map(event => 
 // Read-only and shared with the resolve cache: no event objects are built or copied.
 function actedIds() { ensureTick(); return resolvedWork().acted; }
 
+// 0209: this tick's upgrade estimates by role for one room. Read-only view shared with the
+// resolve cache (no events, no copies). status "off"/"fault" carries roles null: neither is an
+// observed zero; "ok" with an empty object is. observerErrors counts the whole tick, so a hook
+// error in any room marks every room fault (conservative).
+const noRoles = Object.freeze({});
+function tickUpgradeRoles(roomName) {
+    ensureTick();
+    if (!observeWork) return { status: "off", roles: null };
+    const resolved = resolvedWork();
+    if (resolutionFailed) return { status: "fault", roles: null };
+    const observation = resolved.rooms[roomName];
+    if (observerErrors) return { status: "fault", roles: null };
+    return { status: "ok", roles: observation && observation.upgradeRoles || noRoles };
+}
+
 function snapshotInfo(roomName) {
     ensureTick();
     trim(roomName, tick - windowTicks() + 1);
@@ -300,4 +315,5 @@ module.exports = {
     events,
     actedIds,
     tickCategories,
+    tickUpgradeRoles,
 };

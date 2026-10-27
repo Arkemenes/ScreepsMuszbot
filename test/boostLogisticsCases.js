@@ -187,6 +187,61 @@ module.exports = function (project, assert) {
         reserve(); record = mem.labBoostReservations.lab;
         Game.time = record.deadlineTick; logistics.tickRoom(room);
         assert(record.state === "released" && record.endReason === "deadline", "0149 reservation lifecycle: preparation deadline remains finite and preserves the closing reason");
+        reserve(); record = mem.labBoostReservations.lab;
+        const executor = load("boostExecutor");
+        let approaches = 0;
+        worker.pos = { isNearTo: () => true };
+        worker.moveTo = () => { approaches++; return OK; };
+        lab.store.XLH2O = record.requiredMineral; lab.store.energy = record.requiredEnergy; lab.mineralType = "XLH2O";
+        const pristine = JSON.parse(JSON.stringify(record));
+        assert(logistics.applicationAuthorization(room, lab, worker, record).ok,
+            "0207 authorize prepared claim: the canonical current reservation is authorized");
+        const invalidations = [
+            ["deadline", (r) => { r.deadlineTick = Game.time; }],
+            ["session-reset", (r) => { r.sessionId = "old-session"; }],
+            ["manual-takeover", () => { mem.labPolicyHold = { lab: "XLH2O" }; }],
+            ["disabled", () => { Memory.settings.boost.room = "AnotherRoom"; }],
+            ["disabled", () => { Memory.settings.boost.enabled = false; }],
+            ["lab-changed", () => { lab.my = false; }],
+        ];
+        for (const [reason, invalidate] of invalidations) {
+            record = mem.labBoostReservations.lab = JSON.parse(JSON.stringify(pristine));
+            invalidate(record);
+            const callsBefore = nativeBoosts;
+            assert(!executor.claim(worker) && nativeBoosts === callsBefore && approaches === 0 && record.endReason === reason,
+                "0207 authorize prepared claim: " + reason + " blocks the intent without maintenance first");
+            Memory.settings.boost.enabled = true; Memory.settings.boost.room = room.name;
+            delete mem.labPolicyHold; lab.my = true;
+        }
+        record = mem.labBoostReservations.lab = JSON.parse(JSON.stringify(pristine));
+        assert(executor.claim(worker) && record.state === "applying" && record.receipt,
+            "0207 submitted receipt: a valid prepared reservation captures its intent");
+        const receipt = record.receipt;
+        mem.labPolicyHold = { lab: "XLH2O" };
+        logistics.cancel(room, lab.id, "test-cancel-after-intent");
+        logistics.tickRoom(room);
+        assert(record.state === "applying" && record.receipt === receipt && adapter.blocked(room.name, lab.id),
+            "0207 preserve pending receipt: cancel and manual takeover cannot discard an accepted application");
+        worker.body = worker.body.map((p) => ({ ...p, boost: "XLH2O" }));
+        lab.store.XLH2O = 0; lab.store.energy = 0;
+        Game.time++;
+        Memory.settings.boost.enabled = false;
+        executor.tick(room);
+        assert(record.confirmation === "confirmed" && record.partsConfirmed === 14 && record.state === "transferToManual" &&
+            mem.labPolicyHold.lab === "XLH2O" && !record.receipt,
+            "0207 confirm while disabled: reconcile before manual custody, retain the pin, never reapply");
+        const intentsAfter = nativeBoosts;
+        executor.tick(room);
+        assert(nativeBoosts === intentsAfter, "0207 receipt idempotence: another pass submits no second boost");
+        delete mem.labPolicyHold;
+        record = mem.labBoostReservations.lab = { ...pristine, state: "applying", appliedTick: Game.time - 1, receipt };
+        const ready = load("readinessContext");
+        ready.commit(room.name, "boost:" + worker.name, { amount: 280, untilTick: Game.time + 100 });
+        delete objects[worker.id]; delete creeps[worker.name];
+        executor.confirm(room);
+        assert(record.confirmation === "uncertain" && record.state === "draining" &&
+            !ready.commitments(room.name)["boost:" + worker.name],
+            "0207 missing owner: uncertain application releases readiness and cannot be retried");
     } finally {
         require.cache[modulePath] = cached;
         for (const [key, existed, value] of saved) { if (existed) global[key] = value; else delete global[key]; }

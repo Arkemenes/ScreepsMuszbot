@@ -2,6 +2,7 @@
 const census = require("./census");
 const operationIndex = require("./terminalIndex");
 const labReservations = require("./labReservations");
+const roomStorage = require("./roomStorage");
 const terminalPowerCost = require("./terminalPowerCost");
 const FINAL = ["completed", "failed", "cancelled"];
 let intentTick = -1, intents = {};
@@ -101,9 +102,10 @@ function physicalReservations(room, resource, excludeId, excludeOwner) {
     });
     if (spansOn) lap("claims.reserve.craft");
     const boost = labReservations.sourceClaims(room.name, resource, key(excludeOwner));
-    const boostStorage = room.storage && boost[room.storage.id] || 0;
+    const storageStructure = roomStorage(room);
+    const boostStorage = storageStructure && boost[storageStructure.id] || 0;
     const boostTerminal = room.terminal && boost[room.terminal.id] || 0;
-    const storage = Math.min(unstaged, Math.max(0, value(room.storage, resource) - boostStorage));
+    const storage = Math.min(unstaged, Math.max(0, value(storageStructure, resource) - boostStorage));
     terminal += unstaged - storage;
     return { storage: storage + boostStorage, terminal: terminal + boostTerminal };
 }
@@ -112,13 +114,15 @@ function physicalFree(room, source, resource, excludeId, excludeOwner) {
     if (value(source, resource) <= pending) return 0;
     if (source.structureType === STRUCTURE_LAB && labReservations.blocked(room.name, source.id) &&
         !labReservations.ownedBy(room.name, source.id, excludeOwner)) return 0;
-    if (source !== room.storage && source !== room.terminal) return Math.max(0, value(source, resource) - pending);
+    const storage = roomStorage(room);
+    if (source !== storage && source !== room.terminal) return Math.max(0, value(source, resource) - pending);
     const reserved = physicalReservations(room, resource, excludeId, excludeOwner);
     return Math.max(0, value(source, resource) - reserved[source === room.terminal ? "terminal" : "storage"] - pending);
 }
 // One decision only: never retain balances, reservations or ledger results.
 function physicalPool(room, resource, excludeId, excludeOwner) {
-    const storage = Math.max(0, value(room.storage, resource) - (room.storage ? withdrawn(room.storage, resource) : 0));
+    const storageObject = roomStorage(room);
+    const storage = Math.max(0, value(storageObject, resource) - (storageObject ? withdrawn(storageObject, resource) : 0));
     const terminal = Math.max(0, value(room.terminal, resource) - (room.terminal ? withdrawn(room.terminal, resource) : 0));
     if (!storage && !terminal) return 0;
     const reserved = physicalReservations(room, resource, excludeId, excludeOwner);

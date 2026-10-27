@@ -72,7 +72,7 @@ module.exports = function (project, assert) {
         }
         const b = energyReport.report("ReportRoom", 20);
         assert(b.observedTicks === 20 && b.coverage === 1 && b.spendPerTick === 5 && b.utilization.builder.ratio === 0.5 &&
-            b.fromTick === 2000 && b.toTick === 2015 && b.storedDelta === 150 && b.incomeProxyPerTick === 15 &&
+            b.fromTick === 2000 && b.toTick === 2019 && b.storedDelta === 150 && b.incomeProxyPerTick === 15 &&
             b.rcl.etaTicks === Math.ceil((10000 - 750) / 50) && storedReads === 4,
             "0154 report blocks: sampleTicks folds ticks into blocks with the same totals and one stored read per block (got " +
             JSON.stringify({ o: b.observedTicks, d: b.storedDelta, i: b.incomeProxyPerTick, reads: storedReads }) + ")");

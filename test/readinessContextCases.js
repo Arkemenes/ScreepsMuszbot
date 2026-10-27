@@ -7,13 +7,13 @@ module.exports = function (project, assert) {
     const report = require(src("energyReport"));
     const claims = require(src("terminalClaims"));
     const tiers = require(src("resourceTiers"));
-    const original = { report: report.report, subs: report.subwindowRates, pool: claims.physicalPool, floor: tiers.reserveFloor };
+    const original = { report: report.evidence, subs: report.subwindowRates, pool: claims.physicalPool, floor: tiers.reserveFloor };
     try {
         global.Memory = { settings: {}, rooms: {} };
         global.Game = Object.assign({}, saved.game, { time: 5000, myRooms: [] });
         const room = { name: "ReadyRoom", controller: { level: 7, my: true } };
         let window = { coverage: 1, observedTicks: 1500, fromTick: 3500, toTick: 4999, storedDelta: 3000 };
-        report.report = () => window;
+        report.evidence = () => Object.assign({}, window, { observedTick: window.toTick });
         const subwindows = (rates, coverage = 1) => rates.map((rate) => ({ coverage, rate }));
         let subs = subwindows([2.5, 2, 3, 2.2, 2.8, 2.4]);
         report.subwindowRates = () => subs;
@@ -77,7 +77,7 @@ module.exports = function (project, assert) {
         assert(c.supplyRate === 0 && c.localFree === 2000 && ctx.evaluate(room, "boost:a", demand(5000), 1500).status !== "ready",
             "0157 delivery envelope: a draining room adds no future supply, so a demand above its free energy is refused");
     } finally {
-        report.report = original.report;
+        report.evidence = original.report;
         report.subwindowRates = original.subs;
         claims.physicalPool = original.pool;
         tiers.reserveFloor = original.floor;

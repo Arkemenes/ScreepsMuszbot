@@ -1,0 +1,8 @@
+# 0209 — Tasks
+
+- [x] T1 revisar contrato da primeira tranche e testar atribuição por role no resolver. (`energyWork.resolve` → `rooms[r].upgradeRoles`, bucket `_unknown`, `upperUnavailable`; `energyLedger.tickUpgradeRoles` com status `ok`/`off`/`fault`.)
+- [x] T2 agregar no energyReport sem alterar dados anteriores nem criar events. (`report().upgrade` por role sobre ticks atribuídos, `offTicks`/`faultTicks`/`gapTicks`/`complete`; `report().controller` separado com intervalo real; `summary().upgrade` compacto.)
+- [x] T3 diagnóstico observacional após deduções de needs; spawnTarget igual ao legado. (`utils/upgraderDemand.observe` após `coverWithHelpers`; `population.onDemand.upgrader.enabled=true`; `Memory.stats.rooms[r].upgraderDemand`.)
+- [x] T4 testes de contribuição mista/zero/unknown, gaps/reset/flags e invariância; revisão/check/smoke/build/graphify. (Testes em `test/upgraderDemandCases.js`; revisão job-13 aplicada — itens 1–4: `_unknown` bloqueia `complete`, `complete` exige `attributedTicks === observed`, accessor que lança vira `fault` no `observe()`, comentários de `gapTicks`/`tickUpgradeRoles`. Evidência: `node --check` limpo nos 6 arquivos, smoke verde com 13556 `ok` e 0 FAIL (36 asserções 0209, incl. delta do controller indisponível por mudança de RCL observada adiante no tempo), `npx grunt` construiu `dist/main.js` com 162 módulos, `graphify update .` AST-only concluído.)
+- [ ] T5 coletar nova janela representativa e avaliar capacidade marginal/execução real.
+- [ ] T6 separar spawn/conversão, guardas/experimento/recuperação; somente então implementar cap e piloto de uma sala.

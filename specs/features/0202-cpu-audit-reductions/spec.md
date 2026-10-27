@@ -1,6 +1,6 @@
 # 0202 — Reduções de CPU da auditoria por subsistema
 
-- **Status:** in progress (A/B1/B2/C implementados localmente; deploy e medição live pendentes)
+- **Status:** done (A/B1/B2/C e janela live inicial; acompanhamento sustentado na ARK-203)
 - **Owner:** usuário + agente
 - **Created:** 2026-10-25
 - **Linear:** ARK-289 (relacionadas: ARK-286, ARK-235)

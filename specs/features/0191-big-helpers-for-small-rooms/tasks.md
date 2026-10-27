@@ -12,7 +12,8 @@ enfileira (luxo) e renova (opcional); `cpuMeter` ganha `creepRooms`.
 - [x] 6. Renew em `spawning.renewIdleSpawns` `(AC8)`
 - [x] 6b. Modo renew para alvos longe: `helping.renewMode`, `helper.renewTrip`, alcance/viagem vazia, cobertura até `renewGiveUpTicks` `(AC9, AC10)`
 - [x] 7. `test/helperCases.js`; smoke verde; bundle
-- [ ] 8. Aceite live `(AC11)`
+- [ ] 8. Aceite live `(AC12)`
+- [x] Follow-up W4N48: helper em trânsito deixa de mascarar demanda local até entrar na sala `(AC11)`; smoke confirma que as vagas locais continuam necessárias durante a viagem.
 
 ## Notes
 

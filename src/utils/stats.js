@@ -13,6 +13,8 @@ const cpuTier = require("./cpuTier");
 const combat = require("./combat");
 const energyReport = require("./energyReport");
 const onDemandPopulation = require("../rooms/onDemandPopulation");
+const upgraderDemand = require("./upgraderDemand");
+const roomStorage = require("./roomStorage");
 const labReport = require("./labReport");
 
 // ROADMAP 0162: the bucket band of this tick (bandLevel 0 critical .. 3 full, for Grafana)
@@ -82,8 +84,9 @@ const BASE_MINERALS = [
 // every room, most of which won't have a mineral operation running at all
 function minerals(room) {
     const result = {};
+    const storage = roomStorage(room);
     for (const type of BASE_MINERALS) {
-        const fromStorage = room.storage ? room.storage.store[type] || 0 : 0;
+        const fromStorage = storage ? storage.store[type] || 0 : 0;
         const fromTerminal = room.terminal ? room.terminal.store[type] || 0 : 0;
         const total = fromStorage + fromTerminal;
         if (total > 0) result[type] = total;
@@ -93,10 +96,11 @@ function minerals(room) {
 
 function compoundsT3(room) {
     const result = {};
+    const storage = roomStorage(room);
     // The catalyst reactions define all T3 boost compounds, including catalyzed acids.
     const products = typeof REACTIONS !== "undefined" && REACTIONS[RESOURCE_CATALYST] || {};
     for (const type of new Set(Object.values(products))) {
-        const total = (room.storage && room.storage.store[type] || 0) + (room.terminal && room.terminal.store[type] || 0);
+        const total = (storage && storage.store[type] || 0) + (room.terminal && room.terminal.store[type] || 0);
         if (total > 0) result[type] = total;
     }
     return result;
@@ -127,7 +131,7 @@ function resourceAssets() {
         }
     }
     function addObject(object) {
-        if (!object || object.my === false) return;
+        if (!object || (object.my === false && object.structureType !== STRUCTURE_STORAGE)) return;
         const key = object.id || object;
         if (seen.has(key)) return;
         seen.add(key);
@@ -269,8 +273,9 @@ function exportStats() {
         let isMyRoom = room.controller ? room.controller.my : false;
         if (isMyRoom) {
             let roomStats = (Memory.stats.rooms[roomName] = {});
-            roomStats.storageEnergy = room.storage
-                ? room.storage.store.energy
+            const storage = roomStorage(room);
+            roomStats.storageEnergy = storage
+                ? storage.store.energy
                 : 0;
             roomStats.terminalEnergy = room.terminal
                 ? room.terminal.store.energy
@@ -321,6 +326,10 @@ function exportStats() {
                 const lastRecovery = Memory.rooms[roomName] && Memory.rooms[roomName].onDemandLast;
                 if (lastRecovery) roomStats.onDemand.recoveryTicks = lastRecovery.recoveryTicks;
             }
+            // ROADMAP 0209: observe-only upgrader diagnostic (spawn equals legacy in this tranche)
+            const upgrader = upgraderDemand.status(roomName);
+            if (upgrader) roomStats.upgraderDemand = { mode: upgrader.mode, legacy: upgrader.legacyTarget,
+                spawn: upgrader.spawnTarget, reason: upgrader.reasons.length ? String(upgrader.reasons[0]) : "", reasons: upgrader.reasons.length };
         }
     }
 

@@ -22,6 +22,22 @@ function manual(room, labId) {
     const mem = Memory.rooms[room.name] || {};
     return !!(mem.labLoad && !mem.labLoadAuto && mem.labLoad[labId] || mem.labPolicyHold && mem.labPolicyHold[labId]);
 }
+// Admission can be skipped by CPU shedding; authorize prepared applications at the intent too.
+function applicationAuthorization(room, lab, creep, record) {
+    const fail = (reason) => ({ ok: false, reason });
+    if (!lab || !record || records(room)[lab.id] !== record || !reservations.structured(record) ||
+        record.managedBy !== "boostLogistics" || !active(record)) return fail("stale-reservation");
+    if (!enabled(room)) return fail("disabled");
+    if (record.sessionId !== sessionId) return fail("session-reset");
+    if (!Number.isFinite(record.deadlineTick) || Game.time >= record.deadlineTick) return fail("deadline");
+    if (!creep || record.ownerCreepId !== creep.id || Game.creeps[creep.name] !== creep ||
+        !creep.memory || creep.memory.role !== "builder" || creep.room.name !== room.name ||
+        !lab.room || lab.room.name !== room.name) return fail("owner-or-lab-missing");
+    if (manual(room, lab.id)) return fail("manual-takeover");
+    if (!lab.my || lab.structureType !== STRUCTURE_LAB || lab.isActive && !lab.isActive() ||
+        lab.mineralType && lab.mineralType !== record.compound) return fail("lab-changed");
+    return { ok: true };
+}
 function freeLab(room, lab) {
     if (!lab || lab.room.name !== room.name || !lab.my || lab.structureType !== STRUCTURE_LAB || lab.isActive && !lab.isActive() ||
         reservations.blocked(room.name, lab.id) || manual(room, lab.id)) return false;
@@ -146,6 +162,17 @@ function cancel(room, labId, reason) {
     const r = records(room)[labId];
     if (!r || r.managedBy !== "boostLogistics" || !reservations.structured(r) || r.state === "released" || r.state === "transferToManual") return false;
     r.funding = [];
+    // An accepted boost owns its receipt until reconciliation, even after off/takeover.
+    if (r.state === "applying" || r.state === "confirming" || r.receipt) {
+        r.reason = reason;
+        if (!r.endReason) r.endReason = reason;
+        return true;
+    }
+    if (manual(room, labId)) {
+        r.state = "transferToManual"; r.reason = reason;
+        if (!r.endReason) r.endReason = reason;
+        return true;
+    }
     if (r.state !== "draining" && r.state !== "quarantined") {
         r.state = "draining"; r.drainDeadlineTick = Game.time + config.get("boost.drainTimeoutTicks", 300);
     }
@@ -191,6 +218,10 @@ function tickRoom(room) {
         if (!reservations.structured(r) || r.managedBy !== "boostLogistics" || r.state === "released") continue;
         const lab = Game.getObjectById(id);
         settle(room, id, r, lab);
+        if (r.state === "applying" || r.state === "confirming" || r.receipt) {
+            if (manual(room, id)) cancel(room, id, "manual-takeover");
+            continue; // the executor must reconcile the accepted boost before disposal
+        }
         if (manual(room, id)) { r.funding = []; r.state = "transferToManual"; r.reason = "manual-takeover"; r.endReason = r.endReason || r.reason; continue; }
         if (r.state === "transferToManual") continue;
         const creep = Game.getObjectById(r.ownerCreepId) || Game.creeps[r.ownerCreepName];
@@ -229,4 +260,4 @@ function status(room) {
             automaticApplication: false };
     });
 }
-module.exports = { reserve, feedJob, withdrawalLimit, withdrawn, deliveryLimit, delivered, cancel, tickRoom, energyWithdrawn, status, enabled, freeLab };
+module.exports = { reserve, feedJob, withdrawalLimit, withdrawn, deliveryLimit, delivered, cancel, tickRoom, energyWithdrawn, status, enabled, freeLab, applicationAuthorization };

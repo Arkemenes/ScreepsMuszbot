@@ -4,7 +4,7 @@ module.exports = function (project, assert) {
     let finds = 0;
     try {
         global.PWR_GENERATE_OPS = 1; global.POWER_INFO = { 1: { cooldown: 50, effect: [1, 2, 4, 6, 8] } };
-        global.Memory = { settings: {}, rooms: {} };
+        global.Memory = { settings: {}, rooms: {}, powerCreeps: { Existing: { state: "safe:off" } } };
         const terminal = { id: "status-terminal", cooldown: 3, store: { energy: 9000, [RESOURCE_OPS]: 15 } };
         const room = { name: "StatusRoom", controller: { my: true, isPowerEnabled: true }, terminal,
             storage: { store: { [RESOURCE_OPS]: 10 } }, find: () => { finds++; return []; } };
@@ -16,8 +16,9 @@ module.exports = function (project, assert) {
         const first = status.report(), second = status.report();
         assert(first.gpl.level === 3 && first.rooms[0].opsStored === 25 && first.rooms[0].opsFreeConfirmed === null,
             "0150 status: GPL and stored ops are observed facts, never assumed spendable");
-        assert(first.operators[0].idealOpsPer1000Ticks === 20 && !first.investmentReady && !first.automatedOperatorImplemented,
-            "0150 status: ideal generation does not authorize an operator or investment");
+        assert(first.operators[0].idealOpsPer1000Ticks === 20 && !first.investmentReady && first.automatedOperatorImplemented &&
+            first.operators[0].state === "safe:off" && !first.blockers.includes("lifecycle-not-implemented"),
+            "0208 truthful diagnostics: implemented lifecycle and observed state do not authorize investment");
         assert(JSON.stringify(Memory) === before && finds === 1 && second.mode === "read-only",
             "0150 status: on-demand reports write no Memory and reuse the existing room cache");
         assert(JSON.parse(global.powerStatus("StatusRoom")).rooms.length === 1,

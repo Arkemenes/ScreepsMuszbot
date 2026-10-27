@@ -2,6 +2,7 @@ const { findNearbyFullSource, receivingLink } = require("../utils/energy");
 const { scaledBody } = require("../utils/population");
 const census = require("../utils/census");
 const roomCache = require("../utils/roomCache");
+const salvage = require("../utils/salvage");
 const { takeCover, isDangerous } = require("../utils/combat");
 const { roomNeeds } = require("../rooms/needs");
 const reservations = require("../utils/reservations");
@@ -178,8 +179,10 @@ var roleUpgrader = {
                 reservations.economyStable(creep.room) ||
                 resourceTiers.controllerCritical(creep.room)
                     ? creep.pos.findClosestByPath(
-                          roomCache.structuresByType(creep.room, STRUCTURE_STORAGE).concat(
-                              roomCache.structuresByType(creep.room, STRUCTURE_CONTAINER)
+                          salvage.excludeProtected(
+                              roomCache.structuresByType(creep.room, STRUCTURE_STORAGE).concat(
+                                  roomCache.structuresByType(creep.room, STRUCTURE_CONTAINER)
+                              ), creep.room
                           ),
                           {
                               filter: (s) =>

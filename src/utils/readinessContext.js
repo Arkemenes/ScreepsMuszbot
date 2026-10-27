@@ -56,7 +56,7 @@ function release(roomName, owner) {
 
 function context(room, owner, n) {
     const window = Number(config.get("energyReport.windowTicks", 1500));
-    const report = energyReport.report(room.name, n || window);
+    const report = energyReport.evidence(room.name, n || window);
     const others = Object.entries(commitments(room.name)).filter(([o]) => o !== owner).map(([, c]) => c);
     const committedAmount = others.reduce((sum, c) => sum + c.amount, 0);
     const committedRate = others.reduce((sum, c) => sum + c.rate, 0);
@@ -69,7 +69,7 @@ function context(room, owner, n) {
     const rate = Math.max(0, netRate - committedRate);
     const minCoverage = Number(config.get("readiness.minCoverage", 0.9));
     return {
-        nowTick: Game.time, observedTick: report.toTick === null ? -1 : report.toTick,
+        nowTick: Game.time, observedTick: report.observedTick,
         regimeId: room.name + ":rcl" + (room.controller ? room.controller.level : 0),
         quality: report.coverage >= minCoverage && subsCovered ? "bounded" : "insufficient",
         subwindowRates: subs.map((s) => s.rate),

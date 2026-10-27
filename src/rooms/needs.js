@@ -5,7 +5,9 @@
 const census = require("../utils/census");
 const claimDiagnostics = require("../utils/claimDiagnostics");
 const roomCache = require("../utils/roomCache");
-const { hasLinkNetwork } = require("../utils/energy");
+const { hasLinkNetwork, energyPiles } = require("../utils/energy");
+const roomStorage = require("../utils/roomStorage");
+const salvage = require("../utils/salvage");
 const remotes = require("./remotes");
 const config = require("../utils/config");
 const cpuMeter = require("../utils/cpuMeter");
@@ -16,6 +18,7 @@ const nonEnergyLogistics = require("../utils/nonEnergyLogistics");
 const onDemandPopulation = require("./onDemandPopulation");
 const noStorageEconomy = require("./noStorageEconomy");
 const helping = require("./helping");
+const upgraderDemand = require("../utils/upgraderDemand");
 
 let builtTick = -1;
 let cache = {};
@@ -109,11 +112,12 @@ function nearSource(room, container) {
 }
 
 // Energy a builder could actually pick up right now: drops, tombstones, ruins,
-// containers, storage, and receiving (non-collector) links.
+// containers, accessible foreign storage, and receiving (non-collector) links.
 function pickableEnergy(room) {
     let e = 0;
-    if (room.storage && room.storage.store) {
-        e += room.storage.store[RESOURCE_ENERGY] || 0;
+    const storage = roomStorage(room);
+    if (storage && storage.store && salvage.excludeProtected([storage], room).length > 0) {
+        e += storage.store[RESOURCE_ENERGY] || 0;
     }
     for (const r of roomCache.droppedResources(room)) {
         if (r.resourceType === RESOURCE_ENERGY) e += r.amount;
@@ -132,6 +136,13 @@ function pickableEnergy(room) {
             e += (s.store && s.store[RESOURCE_ENERGY]) || 0;
         }
     }
+    // Builders can already withdraw foreign stores via energyPiles. Include
+    // accessible foreign storages here too, or needs keeps builder at zero.
+    const foreignStorages = energyPiles(room).filter((pile) =>
+        pile !== storage && pile.structureType === STRUCTURE_STORAGE &&
+        pile.my !== true && pile.owner && pile.store
+    );
+    for (const storage of foreignStorages) e += storage.store[RESOURCE_ENERGY] || 0;
     return e;
 }
 
@@ -163,7 +174,7 @@ function mineralHaulerMarginal(room) {
 }
 
 function pressuredOutputHaulerFloor(room, currentHaulers) {
-    if (!room.storage && !room.terminal) return 0;
+    if (!roomStorage(room) && !room.terminal) return 0;
     const high = config.get("mineralHauler.pressureHigh", 0.75);
     const hasOutputAt = (threshold) =>
         nonEnergyLogistics.outputs(room).some(
@@ -208,10 +219,11 @@ function sourceContainersFull(room) {
 // (grow into the controller) and pioneer (spare a helper elsewhere)
 // below - each adds its own extra gate on top (RCL, a pending target).
 function roomEnergySurplus(room) {
+    const storage = roomStorage(room);
     if (roomCache.constructionSites(room).length > 0) return false;
     if (room.energyAvailable < room.energyCapacityAvailable) return false;
     const storageFull =
-        room.storage && room.storage.store.getFreeCapacity(RESOURCE_ENERGY) === 0;
+        storage && storage.store.getFreeCapacity(RESOURCE_ENERGY) === 0;
     return sourceContainersFull(room) || storageFull;
 }
 
@@ -231,11 +243,12 @@ function upgraderSurplusEligible(room) {
 // upgrader's case, not hauler's (adding a hauler wouldn't help, there'd be
 // nowhere for it to unload either).
 function haulerBacklogEligible(room) {
+    const storage = roomStorage(room);
     if (!sourceContainersFull(room)) return false;
     const spawnsFull = room.energyAvailable >= room.energyCapacityAvailable;
     const storageFull =
-        room.storage && room.storage.store.getFreeCapacity(RESOURCE_ENERGY) === 0;
-    const everyDestinationFull = spawnsFull && (!room.storage || storageFull);
+        storage && storage.store.getFreeCapacity(RESOURCE_ENERGY) === 0;
+    const everyDestinationFull = spawnsFull && (!storage || storageFull);
     return !everyDestinationFull;
 }
 
@@ -375,8 +388,9 @@ function compute(room) {
     const containers = srcContainers.length;
     const links = hasLinkNetwork(room);
     const hostiles = mem.enemies || 0;
-    const storageEnergy = room.storage
-        ? room.storage.store[RESOURCE_ENERGY]
+    const storage = roomStorage(room);
+    const storageEnergy = storage
+        ? storage.store[RESOURCE_ENERGY]
         : 0;
     const sites = roomCache.constructionSites(room);
 
@@ -390,8 +404,8 @@ function compute(room) {
         const spawnsFull = room.energyAvailable >= room.energyCapacityAvailable;
         const pressure = !spawnsFull && srcContainers.some((c) => (c.store[RESOURCE_ENERGY] || 0) >= minLoad);
         // a full bootstrap buffer (container aliased as room.storage) is surplus as well
-        const bufferFull = !!room.storage && room.storage.structureType === STRUCTURE_CONTAINER &&
-            room.storage.store.getFreeCapacity(RESOURCE_ENERGY) === 0;
+        const bufferFull = !!storage && storage.structureType === STRUCTURE_CONTAINER &&
+            storage.store.getFreeCapacity(RESOURCE_ENERGY) === 0;
         const surplus = spawnsFull && (sourceContainersFull(room) || bufferFull);
         // base upgrader tier without storage is 1 (see below)
         noStorage = noStorageEconomy.observe(room, Memory.rooms[name] || (Memory.rooms[name] = {}), pressure, surplus, 1);
@@ -399,7 +413,7 @@ function compute(room) {
 
     // --- hauler / carrier ---
     let hauler;
-    if (!containers && !room.storage) {
+    if (!containers && !storage) {
         hauler = 0; // pre-container: the bootstrap carries energy
     } else if (noStorage) {
         hauler = Math.min(noStorage.hauler, containers + 1);
@@ -417,10 +431,10 @@ function compute(room) {
     // still a real trip) - floor the count at 2 while there's a deposit
     // worth hauling and somewhere (storage) to put it, so mineral hauling
     // doesn't come entirely out of the room's own energy throughput.
-    if (room.storage) mineralMarginal[name] = Math.max(0, config.get("hauler.minCountWithMineral", 2) - hauler);
+    if (storage) mineralMarginal[name] = Math.max(0, config.get("hauler.minCountWithMineral", 2) - hauler);
     // critical CPU band: mineral hauling is optional - no extra hauler for it
     const mineralFloor = !(config.get("cpu.dropMineralHaulerInCritical", true) && require("../utils/cpuTier").band() === "critical");
-    if (mineralFloor && room.storage && mineralOperationActive(room)) {
+    if (mineralFloor && storage && mineralOperationActive(room)) {
         hauler = Math.max(hauler, config.get("hauler.minCountWithMineral", 2));
     }
     hauler = Math.max(hauler, pressuredOutputHaulerFloor(room, haulers));
@@ -675,6 +689,8 @@ function compute(room) {
     wanted.upgrader = Math.max(0, wanted.upgrader - convertedUpgraders);
 
     coverWithHelpers(room, wanted);
+    // ROADMAP 0209: observe-only upgrader diagnostic after every deduction; never edits wanted
+    if (ctrl && ctrl.my) upgraderDemand.observe(room, wanted, Memory.rooms[name]);
 
     return wanted;
 }

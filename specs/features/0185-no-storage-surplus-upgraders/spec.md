@@ -26,6 +26,7 @@ Sala sem storage e sem links mantém só os haulers que a demanda medida justifi
 - Hauler só saca do storage/buffer para um consumidor opcional (container do controller, torre, lab) enquanto os haulers que já estão carregando ali não cobrem a necessidade (`reservations.claimedLoad`) — antes todos sacavam carga cheia para a mesma necessidade pequena e devolviam ao buffer (ping-pong).
 - `Memory.rooms[name].noStorageEco` guarda só números (`p`, `s`, `h`, `up`, `upTick`).
 - Desliga com `noStorageEconomy.enabled = false`.
+- Storage estrangeiro (`room.storage.my === false`) não conta como storage próprio e não desativa essa política.
 
 ## Out of scope
 

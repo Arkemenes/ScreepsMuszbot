@@ -129,6 +129,11 @@ function ready(pc, power) {
     return !!p && !(p.cooldown > 0);
 }
 
+function generateOps(pc) {
+    const generate = powerId("PWR_GENERATE_OPS");
+    if (generate !== null && ready(pc, generate)) pc.usePower(generate);
+}
+
 function labTarget(room) {
     const operate = powerId("PWR_OPERATE_LAB");
     const refresh = Number(config.get("power.operator.refreshTicks", 20));
@@ -165,10 +170,9 @@ function run(pc, m) {
         if (pc.pos.isNearTo(spawn)) pc.renew(spawn); else pc.moveTo(spawn, { range: 1 });
         m.state = "renewPending"; return;
     }
-    const generate = powerId("PWR_GENERATE_OPS");
-    if (generate !== null && ready(pc, generate)) pc.usePower(generate);
     const why = safe(home);
     if (why) { m.state = "safe:" + why; if (spawn && !pc.pos.inRangeTo(spawn, 3)) pc.moveTo(spawn, { range: 2 }); return; }
+    if (!pc.powers || !Object.keys(pc.powers).length) { m.state = "waiting:levels"; return; }
     m.state = "active";
     const ops = opsType(), carried = pc.store[ops] || 0;
     const operate = powerId("PWR_OPERATE_LAB");
@@ -177,15 +181,17 @@ function run(pc, m) {
         const lab = labTarget(home);
         if (lab && carried >= cost) {
             if (pc.pos.inRangeTo(lab, 3)) { if (pc.usePower(operate, lab) === OK) m.lastOperate = { tick: Game.time, lab: lab.id }; }
-            else pc.moveTo(lab, { range: 3 });
+            else { generateOps(pc); pc.moveTo(lab, { range: 3 }); }
             return;
         }
         if (lab && home.storage && (home.storage.store[ops] || 0) >= cost - carried) {
+            generateOps(pc);
             if (pc.pos.isNearTo(home.storage)) pc.withdraw(home.storage, ops, Math.min(pc.store.getFreeCapacity(), home.storage.store[ops]));
             else pc.moveTo(home.storage, { range: 1 });
             return;
         }
     }
+    generateOps(pc);
     // park surplus ops (keep enough for a few applications)
     const keep = cost * Number(config.get("power.operator.keepApplications", 3));
     if (home.storage && carried > keep && pc.store.getFreeCapacity() < cost) {

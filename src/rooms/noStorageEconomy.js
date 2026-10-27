@@ -14,12 +14,14 @@
 const config = require("../utils/config");
 const census = require("../utils/census");
 const cpuTier = require("../utils/cpuTier");
+const roomStorage = require("../utils/roomStorage");
 const { hasLinkNetwork } = require("../utils/energy");
 
 // The early bootstrap buffer (utils/bootstrapStorage) is aliased as room.storage but is
 // only a 2000-capacity container: the room still has no real storage for this rule.
 function hasRealStorage(room) {
-    return !!room.storage && room.storage.structureType !== STRUCTURE_CONTAINER;
+    const storage = roomStorage(room);
+    return !!storage && storage.structureType !== STRUCTURE_CONTAINER;
 }
 
 function applies(room) {

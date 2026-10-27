@@ -1,6 +1,12 @@
 const energyLedger = require("../utils/energyLedger");
+const reservations = require("../utils/reservations");
 const speak = require("../utils/speech");
 energyLedger.installHooks(Creep.prototype);
+
+function popGetEnergy(creep) {
+    reservations.release(creep);
+    creep.popState();
+}
 
 /** Example state - goto location */
 Creep.prototype.runGoto = function (scope) {
@@ -15,7 +21,7 @@ Creep.prototype.runGetEnergy = function (scope) {
 
     // Target gone (mined out, picked up by someone else, out of view)
     if (!target) {
-        this.popState();
+        popGetEnergy(this);
         return false;
     }
 
@@ -24,15 +30,18 @@ Creep.prototype.runGetEnergy = function (scope) {
         // Move towards the target using the moveTo() function
         const moveStatus = this.moveTo(target);
         if (moveStatus != OK && moveStatus != ERR_TIRED) {
-            this.popState();
+            popGetEnergy(this);
             return false;
         }
-    } else if (target instanceof Source) {
+        // Collecting is a separate action from movement. Keep the state and
+        // reservation until the creep reaches the target.
+        return true;
+    }
+
+    if (target instanceof Source) {
         const status = this.harvest(target);
-        if (status === ERR_NOT_IN_RANGE) {
-            this.moveTo(target);
-        } else if (status !== OK) {
-            this.popState();
+        if (status !== OK) {
+            popGetEnergy(this);
             return false;
         }
     }
@@ -48,36 +57,32 @@ Creep.prototype.runGetEnergy = function (scope) {
             const trackBoost = Memory.rooms && Memory.rooms[this.room.name] && Memory.rooms[this.room.name].labBoostReservations;
             const amount = trackBoost ? Math.min(target.store[RESOURCE_ENERGY], this.store.getFreeCapacity(RESOURCE_ENERGY)) : 0;
             if (this.withdraw(target, RESOURCE_ENERGY) != OK) {
-                this.popState();
+                popGetEnergy(this);
                 return false;
             }
             if (trackBoost)
                 require("../utils/boostLogistics").energyWithdrawn(this, target, amount);
         } else if (this.pos.isNearTo(target)) {
             // in range but the store ran dry - stop waiting on it
-            this.popState();
+            popGetEnergy(this);
             return false;
         }
     } else if (target instanceof Resource) {
         // For resources, check if it is energy and pick it up
-        if (target.resourceType === RESOURCE_ENERGY) {
-            if (this.pickup(target) != OK) {
-                this.popState();
-                return false;
-            }
-        }
-    } else if (target instanceof Source) {
-        const status = this.harvest(target);
-        if (status === ERR_NOT_IN_RANGE) {
-            this.moveTo(target);
-        } else if (status !== OK) {
-            this.popState();
+        if (target.resourceType !== RESOURCE_ENERGY || this.pickup(target) != OK) {
+            popGetEnergy(this);
             return false;
         }
+    } else if (target instanceof Source) {
+        // Source was harvested once above; do not issue a second harvest
+        // intent in the same tick (the engine returns ERR_BUSY).
+    } else {
+        popGetEnergy(this);
+        return false;
     }
 
     if (!this.store.getFreeCapacity()) {
-        this.popState();
+        popGetEnergy(this);
         return false;
     }
 };

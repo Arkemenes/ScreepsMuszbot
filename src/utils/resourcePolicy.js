@@ -4,6 +4,7 @@ const census = require("./census");
 const accounting = require("./marketAccounting");
 const terminalClaims = require("./terminalClaims");
 const labReservations = require("./labReservations");
+const roomStorage = require("./roomStorage");
 let withdrawalTick = -1;
 let withdrawals = {};
 function withdrawalKey(source, resource) {
@@ -34,7 +35,7 @@ function operations(room) {
     return require("./terminalIndex").forRoom(room.name);
 }
 function carried(room, r) { return census.creepsByRole(room.name, "hauler").reduce((n, c) => n + value(c, r), 0); }
-function stock(room, r) { return value(room.storage, r) + value(room.terminal, r) + carried(room, r); }
+function stock(room, r) { return value(roomStorage(room), r) + value(room.terminal, r) + carried(room, r); }
 function incoming(room, r, excludeId) {
     return operations(room).reduce((n, op) => {
         if (op.id === excludeId || op.resourceType !== r) return n;
@@ -69,7 +70,8 @@ function terminalFree(room, excludeId, keepFloor) {
 }
 function destination(room, r) {
     if (config.get("stockPolicy.enabled", true) && r && !used(room, r) && terminalFree(room) > 0) return room.terminal;
-    if (room.storage && room.storage.store.getFreeCapacity(r) > 0) return room.storage;
+    const storage = roomStorage(room);
+    if (storage && storage.store.getFreeCapacity(r) > 0) return storage;
     if (room.terminal && terminalFree(room) > 0) return room.terminal;
     return null;
 }
@@ -209,6 +211,6 @@ function commitments(room, excludeId) {
 function available(room, r, excludeId) {
     if (used(room, r)) return 0;
     // Hauler cargo is counted for replenishment, never offered for sale.
-    return Math.max(0, value(room.storage, r) + value(room.terminal, r) - (commitments(room, excludeId)[r] || 0));
+    return Math.max(0, value(roomStorage(room), r) + value(room.terminal, r) - (commitments(room, excludeId)[r] || 0));
 }
 module.exports = { targets, target, used, stock, incoming, deficit, terminalReserve, terminalFree, destination, commitments, available, consumerAvailable, recordConsumerWithdraw, value, operations };

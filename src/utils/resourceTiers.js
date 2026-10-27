@@ -7,6 +7,7 @@
 // (constitution §3).
 const config = require("./config");
 const roomCache = require("./roomCache");
+const roomStorage = require("./roomStorage");
 const { planEntriesAt } = require("./plan");
 
 let economyCacheTick = -1;
@@ -49,15 +50,17 @@ function spawnsAndExtensionsFull(room) {
 }
 
 function reserveFloor(room) {
-    if (!room.storage) return 0;
-    const capacity = room.storage.store.getCapacity(RESOURCE_ENERGY);
+    const storage = roomStorage(room);
+    if (!storage) return 0;
+    const capacity = storage.store.getCapacity(RESOURCE_ENERGY);
     if (!capacity) return 0;
     return capacity * config.get("logistics.reserveRatio", 0.01);
 }
 
 function aboveReserve(room) {
-    if (!room.storage) return false;
-    return room.storage.store.energy > reserveFloor(room);
+    const storage = roomStorage(room);
+    if (!storage) return false;
+    return storage.store.energy > reserveFloor(room);
 }
 
 // A much higher bar than aboveReserve's thin 1% floor - "the room has real
@@ -72,20 +75,22 @@ function aboveReserve(room) {
 // something stronger than the thin reserve floor - a tower reacts every
 // tick with no population cost to self-limit it, unlike roles/builder.js.
 function isStorageAbundant(room) {
-    if (!room.storage) return false;
-    const capacity = room.storage.store.getCapacity(RESOURCE_ENERGY);
+    const storage = roomStorage(room);
+    if (!storage) return false;
+    const capacity = storage.store.getCapacity(RESOURCE_ENERGY);
     if (!capacity) return false;
     return (
-        room.storage.store.energy >=
+        storage.store.energy >=
         capacity * config.get("logistics.storageSatisfactoryRatio", 0.5)
     );
 }
 
 function storageRatio(room) {
-    if (!room || !room.storage) return null;
-    const capacity = room.storage.store.getCapacity(RESOURCE_ENERGY);
+    const storage = roomStorage(room);
+    if (!storage) return null;
+    const capacity = storage.store.getCapacity(RESOURCE_ENERGY);
     if (!capacity) return null;
-    return room.storage.store.energy / capacity;
+    return storage.store.energy / capacity;
 }
 
 // Defensive repair uses stricter, purpose-specific gates than the general
@@ -131,7 +136,8 @@ function computeEconomySnapshot(room) {
 
     if (controllerCritical(room)) count += 1;
 
-    if (room.storage && room.storage.store.energy <= reserveFloor(room)) {
+    const storage = roomStorage(room);
+    if (storage && storage.store.energy <= reserveFloor(room)) {
         count += 1;
     }
 
@@ -169,7 +175,7 @@ function computeEconomySnapshot(room) {
                 ? "defense"
             : hasHungrySpawn
                 ? "spawn"
-                : room.storage && room.storage.store.energy <= reserveFloor(room)
+                : storage && storage.store.energy <= reserveFloor(room)
                     ? "reserve"
                     : "none";
 
@@ -218,7 +224,8 @@ function getEconomyState(room) {
 function supplyShortfall(room) {
     const e = module.exports.getEconomySnapshot(room); // through exports: callers' test stubs apply
     if (e.state === "critical" && e.reason !== "spawn" && e.reason !== "defense") return "economy-critical:" + e.reason;
-    if (room.storage && (room.storage.store[RESOURCE_ENERGY] || 0) <= reserveFloor(room)) return "reserve";
+    const storage = roomStorage(room);
+    if (storage && (storage.store[RESOURCE_ENERGY] || 0) <= reserveFloor(room)) return "reserve";
     return null;
 }
 
