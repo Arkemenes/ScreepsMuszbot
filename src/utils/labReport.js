@@ -217,6 +217,25 @@ function summary(roomName) {
         top: Object.fromEntries(r.top.map(([s, v]) => [s, round(v)])) };
 }
 
+// ROADMAP 0210: what the room's labs really produced over the current epoch, per product (final and
+// intermediate merged), from the confirmed amounts already tallied in c.products. powerEconomics values
+// OPERATE_LAB from this, so a momentary gap between chains (no registered reaction) does not erase it.
+// Reads Memory only: no per-tick cost and no new counters. null without confirmed production.
+function products(roomName) {
+    const c = Memory.labReport && Memory.labReport[roomName];
+    if (!c || !(c.ticks > 0) || !c.products) return null;
+    const byProduct = {};
+    let amount = 0;
+    for (const key of Object.keys(c.products)) {
+        const quantity = c.products[key];
+        if (!(quantity > 0)) continue;
+        const name = key.slice(2); // drop the "f:" / "i:" prefix
+        byProduct[name] = (byProduct[name] || 0) + quantity;
+        amount += quantity;
+    }
+    return amount > 0 ? { ticks: c.ticks, amount, byProduct } : null;
+}
+
 global.labReport = function (roomName) {
     const names = roomName ? [roomName] : (Game.myRooms || []).map((room) => room.name);
     return names.map((name) => line(report(name))).filter(Boolean).join("\n") || "[labReport] sem dados ainda";
@@ -228,4 +247,4 @@ global.labReset = function (roomName) {
     return names.length;
 };
 
-module.exports = { recordRun, observe, report, summary, evidence, STATES, clock };
+module.exports = { recordRun, observe, report, summary, evidence, products, STATES, clock };

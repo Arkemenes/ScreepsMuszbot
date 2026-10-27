@@ -30,6 +30,15 @@ num check. Referencie critérios de aceitação como `(AC#)`.
   - 10.4 déficit global do GPL reservado uma vez: `powerEconomics.reserved` reparte entre as salas com power spawn (maior estoque primeiro, nome desempata; o que nenhuma sala tem ainda vai à primeira) · smoke `"0210 review2 4: ..."`
   - (o defeito 3 da segunda revisão é do 0211, tarefa 9)
   - verify: `node --check` em purchaseCost/marketAccounting/terminalOps/powerPurchase/powerEconomics · `node test/smoke.js "$(pwd)"` verde
+- [x] 11. Valor de OPERATE_LAB pelo histórico de produção do `labReport` (AC15) — escrito, execução pendente do lead
+  - 11.1 `labReport.products(sala)` (accessor sobre `c.products`, sem contador novo) · smoke `"0210 history: labReport.products merges ..."`
+  - 11.2 `powerEconomics`: `recipeOf()`, `historyValue()`, `labEvidence()` com `source` (`history`|`registered`) e `excluded`; `evaluate()`/`summary()`/`line()` o expõem · smoke `"0210 history: ..."` (`test/powerEconomicsCases.js`)
+  - verify: `node --check src/utils/labReport.js src/utils/powerEconomics.js` · `node test/smoke.js "$(pwd)"` verde
+- [x] 12. Revisão independente do AC15 (3 P1) — escritos, execução pendente do lead
+  - 12.1 sala com histórico nunca volta à reação registrada (`continue` sempre que `past` existe) · smoke `"0210 review 15.1: ..."`
+  - 12.2 vazão da janela inteira: `labCount()` (`outputLabsRunning`) no histórico e nas reações registradas · smoke `"0210 review 15.2: ..."`
+  - 12.3 histórico parcialmente precificado → `unknown`/`price-unknown`, sem piso · smoke `"0210 review 15.3: ..."`
+  - verify: `node --check src/utils/powerEconomics.js` · `node test/smoke.js "$(pwd)"` verde
 - [ ] 8. Lead: `npx grunt`, atualizar `ROADMAP.md` (linha 0210) e `ARCHITECTURE.md`; exporter/Grafana: expor `stats.power.buy.*` (aplicado manualmente pelo usuário)
 
 ## Notes
