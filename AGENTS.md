@@ -56,6 +56,28 @@ harness — keep it green and extend it.
 - **Estrutura do código:** quando existir `graphify-out/graph.json`, use `graphify query "<pergunta>"` (relações: `graphify path "A" "B"`; conceitos: `graphify explain "X"`) antes de varrer arquivos. Leia `graphify-out/GRAPH_REPORT.md` só para revisão ampla de arquitetura. Após alterar código, rode `graphify update .` (só AST, sem custo de API).
 - **Contexto e decisões:** ficam no vault Obsidian (`90-AI/<agente>/projetos/`); a continuidade entre sessões fica no ai-memory. Nunca grave segredos em issues, notas, grafo ou commits.
 
+## Orquestração (Alethe) — sempre
+
+Toda execução neste projeto é orquestrada pela Alethe (decisão do usuário,
+2026-10-27): skill `alethe` (`/alethe`) ou as ferramentas MCP `alethe_*`,
+conforme o `backend` da policy. Vale para qualquer agente (Claude Code, Codex,
+outros).
+
+- O agente principal é o lead: planeja, divide em unidades limitadas,
+  delega a workers e integra. Trabalho pequeno ou acoplado fica com o lead,
+  mas registrado na orquestração (`note ... --kind lead`).
+- Escolha o playbook com `playbook --pick` e diga qual e por quê antes da
+  primeira wave; consulte `usage` antes de cada wave.
+- Workers não fazem commit, push nem deploy (`npx grunt` copia para o
+  cliente e reseta o heap); o lead integra, roda a definition of done e
+  revisa cada diff.
+- Consultas à API do Screeps (`tools/screeps-api.js`) ficam com o lead, por
+  causa do rate limit compartilhado — briefs de workers dizem "sem rede/API".
+- Codex com conta ChatGPT rejeita `gpt-5.5` (`model_not_found`): não fixe
+  modelo nos workers Codex; use o padrão do `~/.codex/config.toml`.
+- Feche cada orquestração com `report` e marque os workers
+  (`used`/`partial`/`discarded`).
+
 ## Live game data (Screeps API)
 
 The token in `.env` is **read-only** (query only). `tools/screeps-api.js` is a
