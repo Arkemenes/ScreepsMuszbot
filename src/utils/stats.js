@@ -16,6 +16,16 @@ const onDemandPopulation = require("../rooms/onDemandPopulation");
 const upgraderDemand = require("./upgraderDemand");
 const roomStorage = require("./roomStorage");
 const labReport = require("./labReport");
+const cpuSankey = require("./cpuSankey");
+
+// ROADMAP 0213 A: the last closed CPU Sankey window hangs on cpu.sankey like the meter window on
+// cpu.meter; `previous` (what Memory already holds) bridges a global reset. Flag off: nothing.
+function hangSankey(cpu, previous) {
+    // off also drops the heap window, so re-enabling never mixes samples from before the gap
+    if (!cpuSankey.enabled()) { delete cpu.sankey; cpuSankey.reset(); return; }
+    const closed = cpuSankey.snapshot() || previous;
+    if (closed && cpu.sankey !== closed) cpu.sankey = closed;
+}
 
 // ROADMAP 0162: the bucket band of this tick (bandLevel 0 critical .. 3 full, for Grafana)
 // and how many guard() calls each tier gate skipped this tick
@@ -176,6 +186,7 @@ function exportStats() {
             Memory.stats.cpu.used = Game.cpu.getUsed();
             Memory.stats.cpu.accounting = cpuMeter.accounting();
             if (fresh && Memory.stats.cpu.meter !== fresh) Memory.stats.cpu.meter = fresh;
+            hangSankey(Memory.stats.cpu, Memory.stats.cpu.sankey);
         }
         return;
     }
@@ -185,6 +196,7 @@ function exportStats() {
     // the CPU meter publishes a window every N ticks; between a global reset and the
     // first window the last published one is kept instead of leaving a gap in Grafana
     const previousMeter = Memory.stats && Memory.stats.cpu && Memory.stats.cpu.meter;
+    const previousSankey = Memory.stats && Memory.stats.cpu && Memory.stats.cpu.sankey;
     const previousNetwork = Memory.stats && Memory.stats.terminalNetwork;
     const previousMarket = Memory.stats && Memory.stats.market && Memory.stats.market.transactions;
 
@@ -358,6 +370,7 @@ function exportStats() {
     Memory.stats.cpu.accounting = cpuMeter.accounting();
     const meter = cpuMeter.snapshot() || previousMeter;
     if (meter) Memory.stats.cpu.meter = meter;
+    hangSankey(Memory.stats.cpu, previousSankey);
     // ROADMAP 0147/0156: decision-cache probes - share of calls that repeated the previous inputs
     const probes = cpuMeter.span("stats.probes", () => require("./probe").snapshot());
     if (probes.names.length) Memory.stats.cpu.probes = Object.fromEntries(probes.names.map((p) => [p.name, { rate: p.rate, calls: p.calls }]));

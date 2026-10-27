@@ -1243,6 +1243,20 @@ const defaults = {
         cpuBalanceWindowTicks: 600,
         // how many functions profile(N) publishes (heaviest by self time)
         cpuTopFunctions: 15,
+        // ROADMAP 0213: flow panels for Grafana (Sankey). One independent flag per tranche.
+        flows: {
+            cpu: {
+                // utils/cpuSankey: Memory.stats.cpu.sankey, one closed window every windowTicks
+                enabled: true,
+                windowTicks: 100,
+                // operations ("loot W16N40") and managers kept by name, the rest folds into "other"
+                topOps: 8,
+                topManagers: 8,
+                // guard()ed modules that are measuring/reporting, not work: one leaf with the
+                // post-script (Memory write) estimate
+                instrumentation: ["stats", "stats.cpuSankey", "intentMeter", "energyReport", "labReport", "terminalReport", "memoryCleanup"],
+            },
+        },
     },
     rampartGates: {
         // cost of walking over a rampart when looking for the route an ally needs through the

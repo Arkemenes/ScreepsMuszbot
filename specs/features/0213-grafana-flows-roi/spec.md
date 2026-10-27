@@ -1,6 +1,6 @@
 # 0213 — Fluxos no Grafana: CPU, energia e ROI por atividade
 
-- **Status:** spec
+- **Status:** spec — tranche A reconciliada com o scout e implementada (aguarda verificação do lead); B e C ainda a reconciliar (0.1)
 - **Owner:** agente (Alethe worker) · lead integra e faz o deploy
 - **Created:** 2026-10-27
 
@@ -10,6 +10,8 @@
 > Quem escreveu esta spec não conseguiu lê-los; as âncoras abaixo foram conferidas
 > só onde está escrito "verificado", o resto está marcado **(confirmar no scout)**
 > e é reconciliado com esses arquivos na tarefa 0.1, antes de implementar cada tranche.
+> **Tranche A: reconciliada** (tarefa 0.1, A) — as âncoras e as correções de A1–A8
+> abaixo vêm de `inputs/scout-cpu-flow.md` e do código; ver `plan.md`, seção "Reconciliação com o scout (A)".
 
 ## Problem
 
@@ -98,18 +100,42 @@ Strings em inglês/código são as assertions dos arquivos de caso
 ### Tranche A — CPU Sankey
 
 A1. `"0213A exclusive attribution: every CPU unit lands in exactly one leaf, leaves sum to the measured total"`
-    — folhas = grupos de role (`haulers`, `upgraders`, `miners`, `builders`, …),
+    — folhas = grupos de role (`haulers`, `upgraders`, `miners`, `builders`, … = nome do role + `s`),
     `operations` por sala-alvo, `managers` por subsistema, `memory+instrumentation`,
-    `other`; `sum(leaves) == total` (tolerância 1e-6).
+    `other`; `sum(leaves) == head.spent` (tolerância 1e-6). Os módulos/roles/estruturas/spans/intents do
+    medidor **se sobrepõem** (nunca somá-los): a partição exclusiva é construída a partir do CPU por creep
+    (operação > role) e dos módulos `guard()` menos `creep`/`structure` (ver `plan.md`).
 A2. `"0213A operations: loot/remote/helper creeps are attributed to 'operation <kind> <room>' by memory.activityId or target room, not to their role"`
-    — usa o delta de CPU por creep já medido; um creep sem operação cai no grupo do role.
+    — usa o delta de CPU por creep já medido; um creep sem operação cai no grupo do role. **Reconciliado:**
+    hoje a operação vem dos campos de memória que os roles já carregam (`memory.targetRoom` de looter /
+    remoteMiner / remoteHauler / raider / pioneer; reserver: o `mission` é o kind; roles de esquadrão:
+    `Memory.squads[squadId].room`); o scout fica de fora (sua `targetRoom` é waypoint de exploração).
+    `memory.activityId` só existe com a tranche C e passa a ter precedência então. A operação é resolvida
+    **antes** de o role rodar (o role pode limpar a própria `targetRoom`).
 A3. `"0213A creeps per group: count and cpu per creep are published for role groups"` (ex.: "21 creeps · 0,42").
+    A população é a média por tick de creeps com role (contados antes do throttle); o grupo `operations`
+    publica também a população média dos seus creeps, os demais grupos não-role publicam 0.
 A4. `"0213A paired window: the published snapshot comes from one closed 100-tick window, header and edges agree"`
-    — `limit`, `bucket`, `spent`, `overLimit` e as arestas vêm do mesmo fechamento.
+    — `limit`, `bucket`, `spent`, `overLimit` e as arestas vêm do mesmo fechamento. **Reconciliado:** a janela
+    fecha após `windowTicks` ticks *observados*: um tick só entra quando o tick seguinte mostra o bucket
+    (`limit + bucket - bucket'`, como `cpuAccounting`); tick com bucket saturado/vazio, lacuna ou mudança de
+    limite é descartado inteiro (nunca meia média). `ticks` = ticks observados, `from..to` pode ser maior.
 A5. `"0213A header: spent, limit, over-limit and bucket are published; over-limit = max(0, spent - limit)"`.
-A6. `"0213A memory write: shown as estimated post-script residual, flagged estimate=1"` — resíduo = CPU final do tick (`Game.cpu.getUsed()` no fim) menos a soma medida; nunca negativo; rótulo `estimate`.
+    **Reconciliado:** `spent` = CPU debitado do bucket por tick (script + resíduo pós-script) e `over` = média
+    por tick de `max(0, spent_tick - limit)` — `max(média - limite, 0)` esconderia saques intercalados com
+    reposição (scout). Com gasto constante os dois coincidem.
+A6. `"0213A memory write: shown as estimated post-script residual, flagged estimate=1"` — resíduo = débito do bucket − CPU do script (como `cpuAccounting`), nunca negativo, rótulo `estimate`. **Decisão do lead (revisão 2026-10-27):** com bucket saturado (10000) ou vazio o débito não é observável; esses ticks **entram** na janela pela CPU do script (resíduo 0) e `memEst` é a média só dos ticks observáveis (`head.memTicks`; `null` se nenhum). Descartá-los deixaria o painel vazio justamente com a CPU saudável. Custos depois de `endTick()` (ex.: `cpuReport`) ficam só no resíduo, nunca em `managers`.
+    **Reconciliado:** a escrita real de Memory (serialização depois do script) não é mensurável; `head.memEst`
+    = média de `max(0, debitado - script)` (script = `getUsed()` no fim do tick, `cpuMeter.scriptOf`), o
+    resíduo **pós-script** inteiro (serialização, GC, finalização), rotulado estimativa pelo próprio nome do
+    campo; entra na folha `memory+instrumentation` junto do prelúdio do tick e dos módulos de
+    medição/relatório (`stats.flows.cpu.instrumentation`). Nunca negativo.
 A7. `"0213A cardinality: at most N operations (stats.flows.cpu.topOps) + 'other operations', slot labels stable across windows"`.
+    Linhas `ops` = `[kind, room, cpu]`; o resto é `["other", "", cpu]`; `mgrs` = `[subsistema, cpu]` com
+    `["other", cpu]`. Ordem: mais pesado primeiro, empate por nome (rótulos estáveis).
 A8. `"0213A persist: a heap reset keeps the last closed window available to the exporter"` (via `Memory.stats.cpu.sankey`, que já é Memory; ver plan sobre tamanho).
+    `utils/stats.js` pendura a janela fechada em `cpu.sankey` (como o `cpu.meter`) e a carrega por cima do
+    rebuild de `Memory.stats` e de um reset de heap até a próxima janela fechar.
 A9. `"0213A cost: instrumentation span 'stats.cpuSankey' is recorded and the per-tick work is O(groups)"`.
 A10. `"0213A disabled: stats.flows.cpu.enabled = false publishes nothing and adds no span"`.
 A11. Exporter: `"exporter emits screeps_cpu_flow{source,target}"` e painel Sankey A em `grafana.json` (check manual + `python -m py_compile exporter.py`).

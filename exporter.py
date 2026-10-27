@@ -54,6 +54,13 @@ collection_window_ticks = Gauge('screeps_collection_window_ticks', 'Tamanho da j
 collection_window_covered = Gauge('screeps_collection_window_covered', '1 se o intervalo observado cabe na janela; 0 se desconhecido ou incompleto')
 collection_repeated = Gauge('screeps_collection_repeated', '1 se a coleta repetiu o mesmo Game.time')
 
+# --- CPU Sankey (ROADMAP 0213A): Memory.stats.cpu.sankey ---
+cpu_flow = Gauge('screeps_cpu_flow', 'Aresta do Sankey de CPU (CPU/tick, média da janela)', ['source', 'target'])
+cpu_sankey_group = Gauge('screeps_cpu_sankey_group', 'CPU/tick por grupo do Sankey', ['group'])
+cpu_sankey_creeps = Gauge('screeps_cpu_sankey_creeps', 'População média por grupo do Sankey', ['group'])
+cpu_sankey_cpu_per_creep = Gauge('screeps_cpu_sankey_cpu_per_creep', 'CPU/tick por creep em cada grupo com população', ['group'])
+cpu_sankey_head = Gauge('screeps_cpu_sankey_head', 'Cabeçalho do Sankey de CPU (spent/limit/over/bucket/memEst/ticks)', ['field'])
+
 # Fallback for new Memory.stats fields. Named metrics above remain the stable
 # dashboard contract; these families make new scalar fields observable without
 # requiring a Python edit for every addition to stats.js.
@@ -115,6 +122,9 @@ def _generic_stats(value, path=(), labels=None):
 
     if isinstance(value, dict):
         for key, child in value.items():
+            if path == ("cpu",) and key == "sankey":
+                # published through the dedicated screeps_cpu_flow / screeps_cpu_sankey_* gauges
+                continue
             child_labels = dict(labels)
             if path == ("rooms",) and "room" not in labels:
                 child_labels["room"] = str(key)
@@ -268,6 +278,119 @@ def update_collection_coverage(stats):
     _previous_collection_tick = tick
 
 
+def _finite_cpu(n):
+    """Return n as a float when it is a finite, non-negative number; otherwise None."""
+    if isinstance(n, bool) or not isinstance(n, (int, float)) or not math.isfinite(n) or n < 0:
+        return None
+    return float(n)
+
+
+def _unique_node(name, taken, suffix):
+    """Sankey node names must be unique across columns: suffix a leaf that collides."""
+    candidate = name
+    if candidate in taken:
+        candidate = f"{name} ({suffix})"
+    index = 2
+    while candidate in taken:
+        candidate = f"{name} ({suffix} {index})"
+        index += 1
+    return candidate
+
+
+def _sankey_leaves(entries, taken, other_label, suffix, label_of):
+    """Turn [[...,cpu]] entries into {leaf name: cpu}; every leaf name is unique and marked in taken."""
+    leaves = {}
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, (list, tuple)) or len(entry) < 2:
+            continue
+        cpu = _finite_cpu(entry[-1])
+        if cpu is None or cpu <= 0:
+            continue
+        name = other_label if entry[0] == "other" else label_of(entry)
+        if not name:
+            continue
+        if name not in leaves:
+            name = _unique_node(name, taken, suffix)
+            taken.add(name)
+        leaves[name] = leaves.get(name, 0.0) + cpu
+    return leaves
+
+
+def update_cpu_sankey(stats):
+    """Publish Memory.stats.cpu.sankey (closed window, per-tick averages) as Sankey edges.
+
+    Edges (source -> target):
+      limit  -> <group>, bucket -> <group>   each group's CPU is split between the two
+                                             sources in proportion to head.spent vs head.over
+                                             (limit share = 1 - over/spent). This is a visual
+                                             convention, not causal attribution.
+      operations -> "<kind> <room>" / "other operations"
+      managers   -> <subsystem>   / "other managers"
+    Group names, leaf names and the limit/bucket sources share one namespace; a leaf that
+    collides with another node is suffixed, so the Sankey never draws a cycle.
+    Every gauge is cleared per publish so labels that left the window do not linger.
+    """
+    for gauge in (cpu_flow, cpu_sankey_group, cpu_sankey_creeps, cpu_sankey_cpu_per_creep, cpu_sankey_head):
+        gauge.clear()
+    sankey = stats.get("cpu", {}).get("sankey")
+    if not isinstance(sankey, dict):
+        return
+
+    head = sankey.get("head") if isinstance(sankey.get("head"), dict) else {}
+    for field in ("spent", "limit", "over", "bucket", "memEst"):
+        value = _finite_cpu(head.get(field))
+        if value is not None:
+            cpu_sankey_head.labels(field=field).set(value)
+    ticks = _finite_cpu(sankey.get("ticks"))
+    if ticks is not None:
+        cpu_sankey_head.labels(field="ticks").set(ticks)
+
+    groups = {}
+    for entry in sankey.get("groups", []) if isinstance(sankey.get("groups"), list) else []:
+        if not isinstance(entry, (list, tuple)) or len(entry) < 2 or not isinstance(entry[0], str) or not entry[0]:
+            continue
+        cpu = _finite_cpu(entry[1])
+        if cpu is None:
+            continue
+        creeps = _finite_cpu(entry[2]) if len(entry) > 2 else 0.0
+        prev_cpu, prev_creeps = groups.get(entry[0], (0.0, 0.0))
+        groups[entry[0]] = (prev_cpu + cpu, prev_creeps + (creeps or 0.0))
+
+    taken = {"limit", "bucket"} | set(groups)
+    op_leaves = _sankey_leaves(
+        sankey.get("ops"), taken, "other operations", "op",
+        lambda e: f"{e[0]} {e[1]}" if len(e) >= 3 and isinstance(e[1], str) and e[1] else str(e[0]))
+    mgr_leaves = _sankey_leaves(
+        sankey.get("mgrs"), taken, "other managers", "mgr", lambda e: str(e[0]))
+
+    # operations / managers are groups; if the bot did not publish them, derive them from the leaves
+    for name, leaves in (("operations", op_leaves), ("managers", mgr_leaves)):
+        if name not in groups and leaves:
+            groups[name] = (sum(leaves.values()), 0.0)
+
+    spent = _finite_cpu(head.get("spent"))
+    if not spent:
+        spent = sum(cpu for cpu, _ in groups.values())
+    over = _finite_cpu(head.get("over")) or 0.0
+    bucket_share = min(over / spent, 1.0) if spent else 0.0
+
+    for name, (cpu, creeps) in groups.items():
+        cpu_sankey_group.labels(group=name).set(cpu)
+        cpu_sankey_creeps.labels(group=name).set(creeps)
+        if creeps > 0:
+            cpu_sankey_cpu_per_creep.labels(group=name).set(cpu / creeps)
+        from_bucket = cpu * bucket_share
+        from_limit = cpu - from_bucket
+        if from_limit > 0:
+            cpu_flow.labels(source="limit", target=name).set(from_limit)
+        if from_bucket > 0:
+            cpu_flow.labels(source="bucket", target=name).set(from_bucket)
+
+    for group, leaves in (("operations", op_leaves), ("managers", mgr_leaves)):
+        for leaf, cpu in leaves.items():
+            cpu_flow.labels(source=group, target=leaf).set(cpu)
+
+
 def update_terminal_metrics(stats):
     """A snapshot of recent transfers, not a last-event or cumulative gauge."""
     global _previous_terminal_routes
@@ -294,6 +417,7 @@ def update_metrics():
     update_asset_metrics(stats)
     update_sparse_metrics(stats)
     update_collection_coverage(stats)
+    update_cpu_sankey(stats)
 
     # --- GCL ---
     gcl = stats.get("gcl", {})

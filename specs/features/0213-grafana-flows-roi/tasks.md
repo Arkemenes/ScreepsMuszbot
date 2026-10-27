@@ -8,19 +8,20 @@ não fazem deploy nem consultas à API do Screeps (lead).
 ## Tranche 0 — antes de tudo
 
 - [ ] 0.1 Reconciliar `spec.md`/`plan.md` com os `result.md` do scout (âncoras `file:line` marcadas "confirmar no scout"); status → `ready`/`planned`.
+  - **Tranche A: feita** (`plan.md`, "Reconciliação com o scout (A)"; A1–A8 do `spec.md` ajustados). **B e C pendentes** (scout-energy-roi.md).
   - verify: revisão do lead
 - [ ] 0.2 Linha 0213 (A/B/C) no `ROADMAP.md` (status `spec`).
   - verify: leitura
 
 ## Tranche A — CPU Sankey
 
-- [ ] A.1 Config `stats.flows.cpu.*` em `src/utils/config.js`.
+- [x] A.1 Config `stats.flows.cpu.*` em `src/utils/config.js`. (escrito; `node --check` a rodar pelo lead)
   - verify: `node --check src/utils/config.js`
-- [ ] A.2 `cpuMeter`: grupo `operations` + delta por creep exposto; `src/utils/cpuSankey.js` (folhas exclusivas, janela de 100 ticks, cabeçalho, estimativa de Memory write). `(A1–A7)`
+- [x] A.2 `cpuMeter`: grupo `operations` + delta por creep exposto; `src/utils/cpuSankey.js` (folhas exclusivas, janela de 100 ticks, cabeçalho, estimativa de Memory write). `(A1–A7)` (escrito; smoke a rodar pelo lead)
   - verify: `node --check` · smoke `"0213A exclusive attribution: …"`, `"0213A operations: …"`, `"0213A paired window: …"`
-- [ ] A.3 Publicar `Memory.stats.cpu.sankey` sob `guard("stats.cpuSankey")` em `src/main.js`; span de custo; flag desligada publica nada. `(A8–A10)`
+- [x] A.3 Publicar `Memory.stats.cpu.sankey` sob `guard("stats.cpuSankey")` em `src/main.js` (+ `hangSankey` em `src/utils/stats.js`); span de custo; flag desligada publica nada. `(A8–A10)` (escrito; smoke a rodar pelo lead)
   - verify: `node --check src/main.js` · smoke `"0213A cost: …"`, `"0213A disabled: …"`
-- [ ] A.4 `test/cpuSankeyCases.js` + registro em `test/smoke.js`. `(A1–A10)`
+- [x] A.4 `test/cpuSankeyCases.js` + registro em `test/smoke.js`. `(A1–A10)` (escrito; smoke a rodar pelo lead)
   - verify: smoke verde, 0 FAIL
 - [ ] A.5 `exporter.py`: `screeps_cpu_flow{source,target}` (+ cabeçalho `screeps_cpu_head`). `(A11)`
   - verify: `python -m py_compile exporter.py` · lead confere `/metrics`

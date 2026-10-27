@@ -5,7 +5,10 @@
 //   L1  roles       creep role                    (always on)
 //       structures  structure type                (always on)
 //       creepRooms  creep CPU by room it works for (memory.home, else current room; ROADMAP 0191)
-//       spans       named hot points              (always on, inclusive of children)
+//       operations  creep CPU by operation it serves ("loot W16N40", "remote W7N42"; ROADMAP 0213 A,
+//                   keys from utils/cpuSankey.enter) - only creeps that have one, so it is a share
+//                   of roles/modules.creep, never added to them
+//       spans      named hot points              (always on, inclusive of children)
 //       tick        what no guard covers          (entry = CPU already used when loop() starts,
 //                                                  prelude = profiler/Memory wrappers)
 //   L2  fns         per function, from profile(N) (on demand, published when it ends)
@@ -18,7 +21,7 @@ const accounting = require("./cpuAccounting");
 // intents (ARK-116): flat 0.2 CPU per successful game action, from utils/intentMeter -
 // cpu is count * 0.2, calls the action count; not part of the module sums (it is a
 // share of what the modules/roles already measured).
-const GROUPS = ["modules", "roles", "structures", "creepRooms", "spans", "tick", "intents"];
+const GROUPS = ["modules", "roles", "structures", "creepRooms", "operations", "spans", "tick", "intents"];
 
 function fresh() {
     const groups = {};
@@ -31,9 +34,19 @@ let published = null; // last closed window
 let fns = null; // last profile(N) result
 let lastTick = -1;
 let totalTicks = 0;
+// the script CPU of the last finished tick (what getUsed() read in endTick), for utils/cpuSankey
+let scriptTick = -1;
+let scriptUsed = 0;
+// ROADMAP 0213 A: utils/cpuSankey listens to the guard()ed modules and structure types (its
+// window is not the meter's: 100 ticks against stats.cpuWindowTicks). null = nobody listens.
+let tap = null;
 
 function round(value) {
     return Math.round(value * 1000) / 1000;
+}
+
+function setTap(fn) {
+    tap = typeof fn === "function" ? fn : null;
 }
 
 function record(group, key, used) {
@@ -42,6 +55,7 @@ function record(group, key, used) {
     entry.cpu += used;
     entry.calls++;
     if (used > entry.max) entry.max = used;
+    if (tap !== null && (group === "modules" || group === "structures")) tap(group, key, used);
 }
 
 // A value already summed over the tick (`calls` events costing `used` in total). `max` is the
@@ -53,6 +67,7 @@ function add(group, key, used, calls, max) {
     entry.calls += calls;
     const top = max === undefined ? used : max;
     if (top > entry.max) entry.max = top;
+    if (tap !== null && (group === "modules" || group === "structures")) tap(group, key, used);
 }
 
 // Per-item metering for a loop: hit() sums into a local table, flush() folds it into the
@@ -131,8 +146,15 @@ function endTick() {
     const used = Game.cpu.getUsed();
     acc.total += used;
     if (used > acc.maxTick) acc.maxTick = used;
+    scriptTick = Game.time;
+    scriptUsed = used;
     accounting.end(used);
     if (acc.ticks >= Math.max(1, Number(config.get("stats.cpuWindowTicks", 60)) || 60)) publish();
+}
+
+// Script CPU the meter closed `tick` with (endTick's getUsed()), null if it did not finish that tick.
+function scriptOf(tick) {
+    return scriptTick === tick ? scriptUsed : null;
 }
 
 // Last closed window (null until the first one closes after a global reset).
@@ -170,5 +192,5 @@ function setFns(rows, ticks) {
     if (published) published.fns = fns;
 }
 
-module.exports = { record, add, batch, span, endTick, snapshot, live, reset, drop, setFns, GROUPS,
+module.exports = { record, add, batch, span, endTick, snapshot, live, reset, drop, setFns, setTap, scriptOf, GROUPS,
     beginTick: accounting.begin, accounting: accounting.snapshot, accountingRange: accounting.range };

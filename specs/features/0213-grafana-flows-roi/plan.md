@@ -30,12 +30,26 @@ devem ser reconciliadas com os `result.md` do scout.
 ### Modules
 | Path | Mudança |
 |------|---------|
-| `src/utils/cpuSankey.js` (novo) | fecha a janela de 100 ticks, monta folhas exclusivas e publica `Memory.stats.cpu.sankey`. |
-| `src/utils/cpuMeter.js` | já tem `creepRooms` e `roles` (verificado, `cpuMeter.js:5-9`). Adiciona o grupo `operations` (CPU de creep por operação/sala-alvo) e expõe o delta por creep ao Sankey. |
-| `src/main.js` | `guard()` já mede cada subsistema e grava `modules`/`roles` (verificado, `main.js:180-193`); aqui só se registra o coletor do Sankey sob `guard("stats.cpuSankey")`. |
-| `src/utils/config.js` | `stats.flows.cpu.{enabled:true, windowTicks:100, topOps:8, topManagers:8}`. |
-| `exporter.py`, `grafana.json` | gauge `screeps_cpu_flow` e painel A. |
-| `test/cpuSankeyCases.js` (novo) | casos A1–A10. |
+| `src/utils/cpuSankey.js` (novo) | vetor por tick (heap), janela de 100 ticks observados, folhas exclusivas, `Memory.stats.cpu.sankey` (publicado por `stats.js`). |
+| `src/utils/cpuMeter.js` | já tem `creepRooms` e `roles` (verificado, `cpuMeter.js:5-9`). Novo grupo `operations` (CPU de creep por operação, só creeps que têm uma — é parte de `roles`/`modules.creep`, nunca somado a eles); `setTap(fn)` (escuta só `modules`/`structures`, `record`/`add`) e `scriptOf(tick)` (o `getUsed()` do `endTick`). |
+| `src/main.js` | `guard("stats.cpuSankey", …)` é o primeiro guard do tick (só se `cpuSankey.enabled()`); no laço de creeps existente, `cpuSankey.enter(role, memory)` antes do throttle/role e `cpuSankey.creepDone(role, op, used)` com o delta que o laço já mede — nenhuma varredura nova de `Game.creeps`. |
+| `src/utils/stats.js` | `hangSankey`: pendura a última janela fechada em `cpu.sankey` (e a carrega por cima do rebuild/reset); flag desligada remove. |
+| `src/utils/config.js` | `stats.flows.cpu.{enabled:true, windowTicks:100, topOps:8, topManagers:8, instrumentation:[…]}`. |
+| `exporter.py`, `grafana.json` | gauge `screeps_cpu_flow` e painel A (outro worker). `CPU_METER_GROUPS` do exporter pode ganhar `operations` (o flattener passa a emitir `cpu.meter.operations`; opcional). |
+| `test/cpuSankeyCases.js` (novo) | casos A1–A10 (registrado em `test/smoke.js`). |
+
+### Reconciliação com o scout (A) — tarefa 0.1
+Âncoras conferidas contra `inputs/scout-cpu-flow.md` e o código (linhas da base antes da tranche):
+
+| Âncora "confirmar no scout" | Resultado |
+|------|------|
+| nomes dos módulos e onde o delta por creep é gravado | `guard(label, …)` grava `modules.<label até ":">` (`meterKey`, `main.js:176-193`); o laço de creeps grava `modules.creep`, `roles.<role>`, `creepRooms.<home ‖ sala atual>` via `cpuMeter.batch()` com **um relógio por creep** (`main.js:408-455`; lap = delta desde a leitura anterior). O delta por creep é esse `used`: não há outro relógio. |
+| operação/sala-alvo | **não existe** `memory.operation`/`activityId` ainda (scout). `looter.js:62,321`, `remoteMiner.js:56`, `remoteHauler.js:81`, `raider.js:41`, `pioneer.js:60`: `memory.targetRoom`; `reserver.js:36-41`: `mission` (reserve/claim/contest) + `targetRoom`; esquadrões (`defenderStriker`/`defenderMedic`/`squadDismantler`): `memory.squadId` → `Memory.squads[id].room` (`squad.js:537-546`); `scout.js`: `targetRoom` é waypoint (fora). |
+| "Memory write" | não é medível (`RawMemory._parsed = Memory`, `memory.js:24`); `cpuAccounting` já infere o débito do bucket − script (`cpuAccounting.js:62`); o Sankey refaz a mesma observação por tick (janela própria de 100, a do accounting é 600) e publica o resíduo pós-script como **estimativa** `memEst`. |
+| janelas | meter 60 ticks, accounting 600, Sankey 100: cada um fecha o seu; o Sankey **não** reaproveita o snapshot do meter (a janela difere e `cpuMeter.reset()` o zera); ele escuta `record`/`add` do meter por `setTap` e tem acumuladores próprios. |
+| módulos × estruturas | `guard("rampart:…", …, "structures", "rampart")` grava o módulo `rampart` **e** `structures.rampart`: o Sankey ignora `structures.rampart`; o módulo agregado `structure` e `creep` não são managers. `traffic` (creeps sem logic de role + `traffic:trace/decay`) é manager. |
+| população | contada por tick antes do throttle (`cpuTier.skip("role:…")`), com a mesma passagem de `Game.creeps` — `calls` do medidor não serve (throttling). |
+| Resíduo do `endTick` | `endTick()` roda depois de `stats`; só `cpuReport` roda depois. O Sankey liga cada tick ao `getUsed()` do `endTick` (`scriptOf`), não a uma leitura própria. |
 
 ### Atribuição exclusiva
 Árvore de folhas, cada unidade de CPU em **uma** folha:
@@ -48,17 +62,27 @@ total = limit (+ bucket) ─┬─ role groups (haulers, upgraders, miners, buil
                           └─ other (total medido − soma das folhas, ≥ 0)
 ```
 
-- Um creep de loot/remote/helper conta em **operations** (chave
-  `activityId` ou `memory.home`/sala-alvo), e **não** também no role — a soma
+- Um creep de loot/remote/squad/reserve conta em **operations** (sala-alvo, ver
+  reconciliação; `activityId` depois da C), e **não** também no role — a soma
   de folhas fecha no total (A1). Regra de precedência: operação > role.
-- Módulos que já contêm o CPU dos creeps (o módulo `creeps` do `guard`)
-  entram como `managers` só pelo que **sobra** depois de descontar os creeps
-  atribuídos (evita contar duas vezes). **(confirmar no scout: nomes dos
-  módulos e onde o delta por creep é gravado.)**
-- Cabeçalho: `spent`, `limit`, `overLimit = max(0, spent − limit)`, `bucket`,
-  `memoryWriteEstimate` (A6).
-- "Memory write" = `Game.cpu.getUsed()` no fim do `loop` − soma medida, rotulado
-  estimativa: a serialização real acontece depois do script e não é observável.
+- O módulo `creep` (que já contém o CPU dos creeps) e o módulo `structure`
+  **não** entram como `managers`: o CPU de creep já está nos grupos de role e
+  nas operações, e o de estruturas entra pelos tipos (`structures.<tipo>`,
+  menos `rampart`, que já é o módulo `rampart`). Não há "o que sobra".
+- Folha `memory+instrumentation` = módulos de `stats.flows.cpu.instrumentation`
+  (stats, stats.cpuSankey, intentMeter, energyReport, labReport, terminalReport,
+  memoryCleanup) + prelúdio do tick (`tick.prelude`, wrappers de Memory/profiler)
+  + `memEst`. `tick.entry` (setup do motor/carga de módulos) fica em `other`.
+- Por tick, `spent = max(script, medido) + pós-script`; `other = spent − folhas`
+  (≥ 0 por construção: um guard tardio como `cpuReport` não estoura o total).
+- Cabeçalho: `spent`, `limit`, `over` = média de `max(0, spent_tick − limit)`,
+  `bucket` (no fechamento), `memEst` (A6).
+- `memEst` = média por tick de `max(0, debitado − script)`, onde debitado =
+  `limit + bucket − bucket do tick seguinte`: é o resíduo **pós-script** inteiro,
+  rotulado estimativa — a serialização real não é observável.
+- Custo medido: span `stats.cpuSankey` (o módulo do guard tem o mesmo nome) —
+  vai para `memory+instrumentation`. O trabalho por creep (`enter`/`creepDone`)
+  cai no lap do próprio creep (dentro de `modules.creep`/role) — viés conhecido.
 
 ### Formato publicado
 ```
@@ -66,15 +90,21 @@ Memory.stats.cpu.sankey = {
   at, ticks, from, to,
   head: { spent, limit, over, bucket, memEst },
   groups: [[nome, cpu, creeps]],          // creeps 0 para não-role
-  ops:    [[kind, room, cpu]],            // top-N + ["other"]
-  mgrs:   [[subsistema, cpu]],            // top-N + ["other"]
+  ops:    [[kind, room, cpu]],            // top-N + ["other", "", cpu]
+  mgrs:   [[subsistema, cpu]],            // top-N + ["other", cpu]
 }
 ```
 Tamanho esperado ≤ ~1.5 KB; substituído a cada fechamento (não cresce).
+Detalhes (valores por tick, 3 casas): `groups` = roles por CPU decrescente (nome do role + `s`), depois
+`operations` (creeps = população média das operações), `managers`, `memory+instrumentation`, `other`
+(0 creeps); `sum(groups[i][1]) == head.spent`. `ticks` = ticks observados; `from..to` o intervalo de
+jogo; `at` = tick do fechamento. Exemplo: `{at:1005,ticks:5,from:1000,to:1004,head:{spent:25,limit:20,over:5,bucket:4975,memEst:2},groups:[["haulers",4,4],["looters",0.3,1],["scouts",0.2,1],["builders",0,1],["operations",3.45,7],["managers",3.4,0],["memory+instrumentation",3.51,0],["other",10.14,0]],ops:[["remote","W7N42",1.8],["loot","W16N40",1],["squad","W5N5",0.4],["reserve","W7N42",0.25]],mgrs:[["spawn",1.5],["market",0.8],["tower",0.6],["link",0.3],["rampart",0.2]]}`.
 
 ### Budgets
 - CPU: ≤ 0.05/tick médio (acumular = uma soma por creep já medido; fechar =
-  ordenar ≤ 40 itens a cada 100 ticks). Medido por `stats.cpuSankey`.
+  ordenar ≤ 40 itens a cada 100 ticks). Medido por `stats.cpuSankey`. Por tick:
+  `enter` + `creepDone` por creep (dois lookups em mapa), um `tap` por guard, uma dobra
+  O(chaves) no início do tick; o fechamento (ordenação) é a cada `windowTicks`.
 - Memory: ≤ 1.5 KB fixos.
 
 ## Tranche B — energia Sankey

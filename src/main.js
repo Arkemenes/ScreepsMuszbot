@@ -1,5 +1,7 @@
 let creepLogic = require("./roles");
 const cpuMeter = require("./utils/cpuMeter");
+// ROADMAP 0213 A: exclusive CPU partition for the Grafana Sankey (Memory.stats.cpu.sankey)
+const cpuSankey = require("./utils/cpuSankey");
 const energyLedger = require("./utils/energyLedger");
 let structureLogic = require("./structures");
 const structureIndex = require("./utils/structureIndex");
@@ -303,8 +305,11 @@ module.exports.loop = function () {
         cpuMeter.beginTick();
         maybeEnableProfiler();
         utils.profiler.wrap(function () {
+            const prelude = Game.cpu.getUsed() - entryCpu;
             cpuMeter.record("tick", "entry", entryCpu);
-            cpuMeter.record("tick", "prelude", Game.cpu.getUsed() - entryCpu);
+            cpuMeter.record("tick", "prelude", prelude);
+            // first guard of the tick, so every later module/creep lands in the vector it opens
+            if (cpuSankey.enabled()) guard("stats.cpuSankey", () => cpuSankey.tick(prelude));
             // Must run AFTER memory.wrap swapped in the cached Memory object: before
             // it, the writes landed on the freshly parsed Memory, which the swap
             // throws away - the session never closed (and cpuTop printed every tick).
@@ -404,12 +409,16 @@ module.exports.loop = function () {
             const creepMeter = cpuMeter.batch();
             const creepAllowed = cpuTier.allows("creep");
             const trafficAllowed = cpuTier.allows("traffic");
+            const sankeyOn = cpuSankey.active();
             let lap = Game.cpu.getUsed();
             for (var name in Game.creeps) {
                 var creep = Game.creeps[name];
                 let role = creep.memory.role;
                 // 0014: the harvester role was folded into hauler
                 if (role === "harvester") role = creep.memory.role = "hauler";
+                // 0213 A: the operation a creep serves ("loot W16N40") is resolved BEFORE its role runs
+                // (a role may clear its own target) and before the throttle: population counts everyone
+                const operation = sankeyOn && creepLogic[role] ? cpuSankey.enter(role, creep.memory) : null;
                 // below the full band the optional roles take turns: each runs one tick in
                 // `every` (staggered, so the cost is spread instead of bunched on one tick).
                 // ROADMAP 0195: never on a room edge - a creep that just crossed stands on the
@@ -440,6 +449,8 @@ module.exports.loop = function () {
                     creepMeter.hit("modules", "creep", used);
                     creepMeter.hit("roles", role, used);
                     creepMeter.hit("creepRooms", workRoom, used);
+                    if (operation !== null) creepMeter.hit("operations", operation, used);
+                    if (sankeyOn) cpuSankey.creepDone(role, operation, used);
                 } else {
                     if (!trafficAllowed) { cpuTier.skip("traffic"); continue; }
                     try {
