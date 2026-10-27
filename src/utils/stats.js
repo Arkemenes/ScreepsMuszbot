@@ -341,6 +341,8 @@ function exportStats() {
     if (Game.gpl) Memory.stats.gpl = { level: Game.gpl.level, progress: Game.gpl.progress, progressTotal: Game.gpl.progressTotal };
     cpuMeter.span("stats.power", () => {
         Memory.stats.power = require("./powerEconomics").summary();
+        // ROADMAP 0210: market purchases of power (last decision, open operation, totals)
+        Memory.stats.power.buy = require("./powerPurchase").summary();
         // ROADMAP 0150 T8: managed operators (state, level, ttl) and the GPL levels still free
         const operators = require("../powerCreeps/operator");
         Memory.stats.power.freeLevels = operators.freeLevels();

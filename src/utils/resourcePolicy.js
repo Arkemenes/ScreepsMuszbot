@@ -206,6 +206,9 @@ function commitments(room, excludeId) {
         }
         for (const resource of resources) add(resource, labReservations.warehouseClaim(room.name, resource, excludedOwner));
     }
+    // ROADMAP 0210: power bought (or held) to reach the GPL target is never surplus for any seller
+    const power = Game.gpl ? require("./powerEconomics").reserved(room) : 0;
+    if (power > 0) add(RESOURCE_POWER, power);
     return sums;
 }
 function available(room, r, excludeId) {

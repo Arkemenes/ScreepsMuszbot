@@ -19406,6 +19406,7 @@ assert(require(path.join(PROJECT, "src/utils/config")).defaults.listingPolicy.en
     "0153: listingPolicy is on by default (ARK-138, 2026-10-20)");
 require("./listingPolicyCases")(PROJECT, assert);
 require("./energyReportCases")(PROJECT, assert);
+require("./energyReportPersistCases")(PROJECT, assert);
 require("./minerNapCases")(PROJECT, assert);
 require("./loopCpuCases")(PROJECT, assert);
 require("./readinessContextCases")(PROJECT, assert);
@@ -19432,6 +19433,7 @@ require("./smallCpuCases")(PROJECT, assert);
 require("./terminalSendCases")(PROJECT, assert);
 require("./labPowerCases")(PROJECT, assert);
 require("./powerStatusCases")(PROJECT, assert);
+require("./powerPurchaseCases")(PROJECT, assert);
 require("./recoveredBasisCases")(PROJECT, assert);
 require("./economyCoordinationCpuCases")(PROJECT, assert);
 require("./economyScaleCases")(PROJECT, assert);

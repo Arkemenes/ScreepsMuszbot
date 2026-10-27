@@ -11,6 +11,8 @@ function debit(amount, beforeCredits) {
     intentBudget(beforeCredits);
     intentSpent += Math.max(0, amount);
 }
+// credits already spent by deals accepted this tick whose intents the engine has not applied yet
+function pending() { return intentBudget(Game.market && Game.market.credits || 0); }
 function active(op) { return op && FINAL.indexOf(op.state) < 0; }
 function owner(opId) {
     const flips = Memory.marketFlip && Memory.marketFlip.active || {};
@@ -49,4 +51,4 @@ function available(excludeId) {
     return Math.max(0, credits - intentBudget(credits) - config.get("stockPolicy.creditReserve", 100000) - Math.max(0, reserved));
 }
 function automatic(op) { return !!(op.automaticPurchase || op.policy === "swing" || owner(op.id)); }
-module.exports = { available, automatic, active, debit };
+module.exports = { available, automatic, active, debit, pending };

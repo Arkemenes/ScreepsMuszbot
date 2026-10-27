@@ -642,6 +642,14 @@ function executeDeal(op, target, selected) {
     if (op.kind === "buy" && !op.marketOnly && candidate.quantity > freeCapacity(target.terminal.store, op.resourceType)) {
         op.error = "capacidade de recebimento insuficiente"; touch(op, "waiting"); return;
     }
+    // the fallback choice above may not pass canExecutePurchase: the caller's caps hold here as well (ROADMAP 0210)
+    const capped = op.kind === "buy" ? purchaseCost.capReason(op, candidate.order.price * candidate.quantity, purchaseBalance(op), candidate.cost) : null;
+    if (capped) {
+        op.capBlock = capped;
+        op.error = capped === "lot-cap" ? "teto de créditos do lote" : "reserva de créditos do chamador";
+        touch(op, "waiting"); return;
+    }
+    delete op.capBlock;
     if (op.kind === "sell" && !op.marketOnly) {
         const held = claims.physicalFree(target, target.terminal, op.resourceType, op.id);
         if (held < candidate.quantity) { shortCargo(op, held, candidate.quantity); return; }
@@ -881,11 +889,17 @@ function cancelListingForDeal(op) {
     touch(op, "cancellingListing");
     return false;
 }
+// The bank balance a credit reserve (op.creditFloor) is checked against: the deals other terminals already
+// accepted this tick are intents the engine has not applied, so the raw balance still shows their credits.
+function purchaseBalance(op) {
+    return Game.market.credits - (Number.isFinite(op.creditFloor) ? marketAccounting.pending() : 0);
+}
 function canExecutePurchase(op, source, candidate) {
     if (!candidate || !candidate.ok || !source) return false;
     if (!op.marketOnly && (terminalBusy(source.name) || source.terminal.cooldown || freeCapacity(source.terminal.store, op.resourceType) < candidate.quantity)) return false;
     const credits = candidate.order.price * candidate.quantity;
     if (Game.market.credits < credits || marketAccounting.automatic(op) && marketAccounting.available(op.id) < credits) return false;
+    if (purchaseCost.capReason(op, credits, purchaseBalance(op), candidate.cost)) return false;
     const fuel = op.marketOnly ? Infinity : Math.max(0, storeValue(source.terminal.store, RESOURCE_ENERGY) -
         managedTerminalIncrease(source.name, RESOURCE_ENERGY, activeForRoom(source.name).filter((other) => other.id !== op.id)));
     return fuel >= terminalPowerCost.required(candidate);

@@ -50,8 +50,8 @@ module.exports = function (project, assert) {
         Game.time += 10;
         assert(pe.verdict().status === "unknown", "0150 dynamic target: the verdict is cached for power.checkTicks");
         Game.time += 600;
-        assert(pe.verdict().status === "unknown" || pe.verdict().reason === "no-lab-evidence",
-            "0150 dynamic target: a non-positive margin is no lab evidence (unknown, not process)");
+        assert(pe.verdict().status === "hold" && pe.verdict().reason === "no-profitable-reaction" && pe.allows(room) === false,
+            "0210 reason split: a proven non-positive margin is a hold (no-profitable-reaction), not unknown");
         prices.XLH2O.fairPrice = 1200; Game.time += 600;
         assert(pe.allows(room) === false && pe.summary().status === "hold", "0150 dynamic target: a hold verdict stops feeding and processing");
         Memory.settings.power = { economicGate: false };

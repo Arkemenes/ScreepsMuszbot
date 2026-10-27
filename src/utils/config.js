@@ -462,6 +462,18 @@ const defaults = {
         sampleTicks: 10,
         autoTicks: 1500,
         minCoverage: 0.9,
+        // ROADMAP 0211 (utils/energyReportStore): the complete blocks survive a global reset in
+        // one RawMemory segment, allocated by planStore under segmentKey (no fixed free id exists)
+        persist: {
+            enabled: true,
+            segmentKey: "_energyReport",
+            // minimum ticks between two saves; a save happens when a block closes
+            saveTicks: 30,
+            // payload bound in characters (the segment limit is 100 * 1024); beyond it the oldest blocks go
+            maxBytes: 95000,
+            // ticks to wait for the segment to become readable before saving over it
+            restoreWaitTicks: 30,
+        },
     },
     labReport: {
         // ROADMAP 0155 (ARK-134): cumulative lab-utilization counters in Memory.labReport;
@@ -1177,6 +1189,29 @@ const defaults = {
         operatedLabs: 2,
         ticksPerDay: 25000,
         checkTicks: 500,
+        // an "unknown" verdict (missing lab/price data) is re-checked sooner than checkTicks
+        unknownRecheckTicks: 100,
+        // ROADMAP 0210 (utils/powerPurchase): buy power on the market, dealing on existing SELL
+        // orders only, while the payback at the REAL cost (ask + freight energy) stays within
+        // power.maxPaybackDays (user decision 2026-10-27). Stops at power.targetLevel.
+        buy: {
+            enabled: true,
+            // power per purchase operation (one operation at a time, one created per tick at most)
+            lotSize: 100,
+            // buy again only when free power (stock + in flight + in spawns) is below this
+            // fraction of the next chunk, so a spawn burning 1/tick never triggers 1-unit deals
+            refillBelow: 0.5,
+            // ceiling on the credits one lot may cost (orders + freight energy at fair price)
+            maxLotCredits: 300000,
+            // credits that must remain after the lot (on top of stockPolicy.creditReserve)
+            creditReserve: 200000,
+            // refuse asks above this multiple of the power fairPrice, whatever the payback says
+            maxPriceRatio: 1.5,
+            // headroom added to the planned worst unit price before it becomes the deal limit
+            limitSlack: 0.02,
+            // ticks between purchase evaluations while no purchase operation is open
+            checkTicks: 25,
+        },
     },
     // ROADMAP 0145: optional live comparison of a pure reference decision with the
     // candidate that actually acts. Off by default; capped per tick (utils/shadowBudget.js).

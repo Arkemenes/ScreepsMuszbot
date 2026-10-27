@@ -50,6 +50,8 @@ function report(roomName) {
         legacyProcessPowerEnabled: config.get("powerSpawn.enabled", true),
         definitions: { lab: definition(lab), terminal: definition(terminal), generateOps: definition(generate) },
         operators, rooms, investmentReady: false,
+        // ROADMAP 0210: market purchases of power (last decision, open operation, totals); read-only
+        purchase: require("./powerPurchase").summary(),
         transfers: Object.values(Memory.terminalOps && Memory.terminalOps.operations || {})
             .filter((op) => op.kind === "transfer" && !["completed", "failed", "cancelled"].includes(op.state) &&
                 (!roomName || op.sourceRoom === roomName || op.targetRoom === roomName))

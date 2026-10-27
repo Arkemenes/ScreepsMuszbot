@@ -8,6 +8,8 @@
 //
 // Segment ids are handed out lazily in Memory.planSegments, from 10 up.
 // main.js calls activate() each tick so the segments are readable next tick.
+// The energyReport persistence segment (ROADMAP 0211) takes its id from the same map under the
+// pseudo-key energyReport.persist.segmentKey, so plans, market history (0..9) and the report never collide.
 //
 // Hardening (found while chasing "towers/links land somewhere different every
 // replan"): the id->room mapping used to live in Memory.settings.planSegments.
@@ -24,9 +26,12 @@ const BASE_SEGMENT = 10;
 const MAX_SEGMENT = 99;
 const MAX_ACTIVE = 10;
 const marketHistory = require("./marketHistoryStore");
+const energyReportStore = require("./energyReportStore");
 
 // roomName -> { buildings: [...], mincutBoundries: [...] }
 const heap = {};
+// roomName -> segment id last read without content (not owned, no plan); lost on a global reset, then re-probed
+const knownEmpty = {};
 
 function segmentMap() {
     if (!Memory.planSegments) Memory.planSegments = {};
@@ -117,20 +122,63 @@ function dropPlan(roomName) {
     if (id != null && RawMemory.segments) delete RawMemory.segments[id];
 }
 
+// A plan already parsed in the heap is readable without its segment.
+function cached(roomName) {
+    return !!heap[roomName];
+}
+
 // Ask the server to make our plan segments readable next tick (max 10 active).
 // Owned rooms first.
+//
+// ROADMAP 0211: the energyReport blocks live in a pseudo-key slot of the same id map (no id outside
+// 10..99 is free). The slot is not kept: the report only needs to be ACTIVE to be read once after a
+// reset, so it takes an active slot right after the market-history root only while that restore is
+// pending (the hydrating history page waits a few ticks; no plan is displaced). Writing a segment does not
+// need it active but does need the end-of-tick key count to stay <= MAX_ACTIVE: when a save found no room,
+// the next activation leaves one slot free (history page and plans already in the heap give way first).
+// Plans of rooms that are not ours are requested only until they are parsed, known-empty segments last, so
+// a preview plan is never starved by the report or by a room that has no plan.
 function activate() {
     const map = segmentMap();
+    const reportKey = energyReportStore.segmentKey();
+    let reportId = null;
+    if (energyReportStore.wantsActive()) reportId = segmentId(reportKey);
+    energyReportStore.bindSegment(reportId);
+    const restoring = reportId !== null && !energyReportStore.resolved();
+    const writing = reportId !== null && !restoring && energyReportStore.writePending();
+    const limit = writing ? MAX_ACTIVE - 1 : MAX_ACTIVE;
     const ids = [];
     const push = (id) => {
-        if (id != null && ids.indexOf(id) === -1 && ids.length < MAX_ACTIVE) {
+        if (id != null && ids.indexOf(id) === -1 && ids.length < limit) {
             ids.push(id);
         }
     };
     // Root plus one history page while hydrating; plans still begin at 10.
-    marketHistory.activeSegmentIds().forEach(push);
-    for (const r of Game.myRooms || []) push(map[r.name]);
-    for (const rn in map) push(map[rn]);
+    const history = marketHistory.activeSegmentIds();
+    push(history[0]);
+    if (restoring) push(reportId);
+    if (!restoring && !writing) history.slice(1).forEach(push);
+    const owned = new Set();
+    const mine = [];
+    for (const r of Game.myRooms || []) { owned.add(r.name); mine.push(r.name); }
+    mine.filter((name) => !cached(name)).forEach((name) => push(map[name]));
+    mine.filter(cached).forEach((name) => push(map[name]));
+    const raw = RawMemory.segments || {};
+    const withPlan = [], empty = [];
+    for (const rn in map) {
+        if (rn === reportKey || owned.has(rn) || cached(rn)) continue;
+        const id = map[rn];
+        const text = raw[id];
+        // a segment read this tick without content holds no plan: it only gets a slot nobody else wants.
+        // The finding is remembered (heap) after the segment leaves the active set, or two empty previews
+        // would take turns on the one free slot and a third, wanted one would never be probed
+        if (id in raw) {
+            if (typeof text === "string" && text.length) delete knownEmpty[rn]; else knownEmpty[rn] = id;
+        }
+        (knownEmpty[rn] === id ? empty : withPlan).push(id);
+    }
+    withPlan.forEach(push);
+    empty.forEach(push);
 
     if (ids.length && RawMemory.setActiveSegments) {
         RawMemory.setActiveSegments(ids);

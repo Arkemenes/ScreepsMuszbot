@@ -8,6 +8,8 @@
 // WORK parts that acted per role are summed every tick; stored energy and controller
 // progress are read once, at the block's first tick. Nothing goes to Memory; a global
 // reset or a skipped tick shows up as missing coverage (n < ticks), never as zero activity.
+// ROADMAP 0211: the complete blocks are also saved to one RawMemory segment (utils/energyReportStore)
+// and restored by the first observe() after a global reset, so a deploy only costs its real gap.
 //
 // report(room, n) aggregates the last n ticks. "income" is a PROXY (delta of stored energy
 // plus estimated spend): it ignores transfers, purchases and sales, and is labelled as
@@ -28,6 +30,7 @@ const census = require("./census");
 const roomCache = require("./roomCache");
 const energyLedger = require("./energyLedger");
 const cpuMeter = require("./cpuMeter");
+const store = require("./energyReportStore");
 
 const rings = {}; // roomName -> [sample], oldest first
 let lastTick = -1;
@@ -79,7 +82,8 @@ function workerRoles() {
 function observe() {
     if (config.get("energyReport.enabled", true) === false) return;
     if (lastTick === Game.time) return;
-    if (Game.time < lastTick) for (const name of Object.keys(rings)) delete rings[name];
+    // a clock that goes backwards is a new world: the persisted blocks belong to another timeline
+    if (Game.time < lastTick) { for (const name of Object.keys(rings)) delete rings[name]; store.reset(); store.wipe(); }
     lastTick = Game.time;
     memoTick = -1; // the rings are about to change
     const acted = cpuMeter.span("energyReport.acted", () => energyLedger.actedIds());
@@ -139,12 +143,51 @@ function observe() {
     }
     cpuMeter.add("spans", "energyReport.creeps", creepsCpu, 1);
     cpuMeter.add("spans", "energyReport.sample", sampleCpu, 1);
+    cpuMeter.span("energyReport.persist", () => persist(block, keep));
     if (Game.time % 100 === 0) for (const id of workCache.keys()) if (!live.has(id)) workCache.delete(id);
     const every = Number(config.get("energyReport.autoTicks", 1500));
     if (every > 0 && (lastAuto < 0 || Game.time - lastAuto >= every || Game.time < lastAuto)) {
         if (lastAuto >= 0) for (const room of Game.myRooms || []) console.log(line(report(room.name, every)));
         lastAuto = Game.time;
     }
+}
+
+// 0211: restore the rings from the persisted segment once it is readable, then save the complete
+// blocks when one closes. Restored blocks only go before the live ones (a block that starts at or
+// after the first live block is the same observation and is dropped), and only for rooms we own now.
+// The ticks between the last persisted block and the first live one stay unobserved: coverage and
+// gapTicks show them, they are never zero activity.
+function persist(block, keep) {
+    if (!store.enabled()) return;
+    if (!store.resolved()) {
+        const got = store.poll(Game.time);
+        if (got) mergeRestored(got.blocks, keep);
+    }
+    let closed = false;
+    for (const name in rings) {
+        const tail = rings[name][rings[name].length - 1];
+        if (tail && tail.last === Game.time && tail.n >= block) { closed = true; break; }
+    }
+    if (!store.due(Game.time, closed, block)) return;
+    const view = {};
+    for (const name in rings) view[name] = rings[name].filter((s) => s.last > Game.time - keep);
+    store.save(view, { now: Game.time, size: block, upgradeKeys });
+}
+
+function mergeRestored(blocks, keep) {
+    const mine = new Set((Game.myRooms || []).map((room) => room.name));
+    let count = 0;
+    for (const name in blocks) {
+        const ring = rings[name];
+        if (!ring || !mine.has(name)) continue;
+        const head = ring[0];
+        const older = blocks[name].filter((b) => b.last > Game.time - keep && b.last <= Game.time && (!head || b.last < head.t));
+        if (!older.length) continue;
+        ring.unshift(...older);
+        count += older.length;
+    }
+    store.countRestored(count);
+    if (count) memoTick = -1;
 }
 
 // 0209: one tick of role-attributed upgrade estimates into a block. Off/fault ticks are counted,
@@ -364,6 +407,10 @@ function upgradeSummary(r, round) {
         controllerReason: r.controller.reason || "" };
 }
 
-function reset() { for (const name of Object.keys(rings)) delete rings[name]; lastTick = -1; lastAuto = -1; memoTick = -1; workCache.clear(); }
+// What a global reset does: the heap goes, the persisted segment stays and is restored by the next observe().
+function resetHeap() { for (const name of Object.keys(rings)) delete rings[name]; lastTick = -1; lastAuto = -1; memoTick = -1; workCache.clear(); store.reset(); }
 
-module.exports = { observe, report, summary, context, evidence, subwindowRates, reset };
+// Forget everything, the persisted blocks too (tests; a new world).
+function reset() { resetHeap(); store.wipe(); }
+
+module.exports = { observe, report, summary, context, evidence, subwindowRates, reset, resetHeap };
