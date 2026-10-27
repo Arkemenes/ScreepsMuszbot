@@ -98,6 +98,28 @@ module.exports = function (project, assert) {
         assert(energyReport.report("ReportRoom", 10).observedTicks === 1, "0154 report: energyReport.enabled = false stops sampling");
         assert(typeof global.energyReport === "function" && /ReportRoom/.test(global.energyReport("ReportRoom", 10)),
             "0154 report: console energyReport(room, n) prints the room line");
+        // W4N48 reproduction (live 2026-10-27): a 16-WORK helper upgrades and a 4-WORK miner repairs,
+        // with no upgrader and no builder. The energy of every role is counted, so every role's WORK
+        // must be in the denominator; otherwise upgrade reads 2580% and mean 1036%.
+        energyReport.reset();
+        const w4 = { name: "W4N48", find: () => [],
+            controller: { level: 5, my: true, progress: 0, progressTotal: 10000 },
+            get storage() { return { store: { energy: 1000 } }; }, terminal: null };
+        const w4creep = (id, role, work) => ({ id, name: id, room: w4, memory: { role }, get body() { return body(work); } });
+        global.Game = Object.assign({}, saved.game, { time: 4000, myRooms: [w4],
+            creeps: { h1: w4creep("h1", "helper", 16), m1: w4creep("m1", "miner", 4) } });
+        ledger.actedIds = () => new Set(["h1", "m1"]);
+        ledger.tickCategories = () => ({ upgrade: 16, repairNormal: 4 });
+        Memory.settings.energyReport.enabled = true;
+        Memory.settings.energyReport.sampleTicks = 1;
+        Memory.settings.energyReport.windowTicks = 10;
+        for (let i = 0; i < 10; i++) { Game.time = 4000 + i; energyReport.observe(); }
+        const w = energyReport.report("W4N48", 10).actions;
+        assert(w.workerWorkTicks === 200 && Math.abs(w.upgrade - 16 * 10 / 200) < 1e-9 &&
+            Math.abs(w.repair - 4 * 10 / 200) < 1e-9 && w.build === 0 && Math.abs(w.occupancy - 1) < 1e-9 &&
+            w.upgrade <= 1 && w.repair <= 1 && w.build <= 1,
+            "0157 action utilization: helper upgrade + miner repair count against all WORK alive, every action <= 1 (got " +
+            JSON.stringify(w) + ")");
     } finally {
         ledger.actedIds = original.actedIds;
         ledger.tickCategories = original.tickCategories;

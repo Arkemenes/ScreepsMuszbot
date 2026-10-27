@@ -6,3 +6,6 @@ package-lock.json
 dist/main.js
 graphify-out/*
 .env
+
+# Alethe orchestration worktrees and worker logs
+.alethe/

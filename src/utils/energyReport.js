@@ -17,11 +17,15 @@
 // intent / WORK-ticks alive, per role - one idle builder and several half-idle ones read differently.
 // context(room) is the small read-only view later policies (0157/0148/0149) consume.
 //
-// ROADMAP 0157 T3: per-action utilization over the worker roles (energyReport.workerRoles):
-// U_a = (energy spent on action a / e_a) / WORK-ticks of those roles, with e_build = BUILD_POWER (5)
+// ROADMAP 0157 T3: per-action utilization over every WORK alive in the room:
+// U_a = (energy spent on action a / e_a) / WORK-ticks alive, with e_build = BUILD_POWER (5)
 // and e_repair = e_upgrade = 1 energy per WORK per tick; occupancy = WORK-ticks that did anything /
 // WORK-ticks (a union per worker: build + upgrade can both be 1 while occupancy is 1). Energy is the
 // ledger's estimate (kind "estimated"); a zero denominator reads null.
+// The denominator must include every role whose energy the ledger counts, otherwise a helper that
+// upgrades (0191) or a miner that repairs divides energy by a WORK pool that never did the work and
+// the ratio can exceed 1. Each creep spends at most work * e_a per action per tick (energyWork
+// bounds build by work * BUILD_POWER and repair/upgrade by work), so U_a <= 1 by construction.
 // ROADMAP 0157 T1: subwindowRates(room) - net stored-energy rate of each of the
 // readiness.incomeWindowTicks / readiness.subwindowTicks (600 / 100) subwindows, with coverage, so
 // the readiness supply is the slowest complete subwindow, never the window mean.
@@ -69,16 +73,6 @@ function storedEnergy(room) {
     return energy;
 }
 
-let workerTick = -1, workerSet = null;
-function workerRoles() {
-    if (workerTick !== Game.time) {
-        workerTick = Game.time;
-        const roles = config.get("energyReport.workerRoles", ["builder", "upgrader"]);
-        workerSet = new Set(Array.isArray(roles) ? roles : []);
-    }
-    return workerSet;
-}
-
 function observe() {
     if (config.get("energyReport.enabled", true) === false) return;
     if (lastTick === Game.time) return;
@@ -94,7 +88,6 @@ function observe() {
         const name = room.name;
         const roles = {};
         let workers = 0, workersActing = 0;
-        const workerSet = workerRoles();
         mark = Game.cpu.getUsed();
         const byRole = census.rolesInRoom(name);
         for (const role in byRole) {
@@ -109,7 +102,8 @@ function observe() {
                 if (acted.has(creep.id)) acting += work;
             }
             if (alive) roles[role] = [alive, acting];
-            if (workerSet.has(role)) { workers += alive; workersActing += acting; }
+            workers += alive;
+            workersActing += acting;
         }
         const between = Game.cpu.getUsed();
         creepsCpu += between - mark;
