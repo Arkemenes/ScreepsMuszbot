@@ -17,15 +17,15 @@ não fazem deploy nem consultas à API do Screeps (lead).
 
 - [x] A.1 Config `stats.flows.cpu.*` em `src/utils/config.js`. (escrito; `node --check` a rodar pelo lead)
   - verify: `node --check src/utils/config.js`
-- [x] A.2 `cpuMeter`: grupo `operations` + delta por creep exposto; `src/utils/cpuSankey.js` (folhas exclusivas, janela de 100 ticks, cabeçalho, estimativa de Memory write). `(A1–A7)` (escrito; smoke a rodar pelo lead)
+- [x] A.2 `cpuMeter`: grupo `operations` + delta por creep exposto; `src/utils/cpuSankey.js` (folhas exclusivas com grupo unificado `creeps`, janela de 14 ticks ~ 1 min, cabeçalho, estimativa de Memory write). `(A1–A7)`
   - verify: `node --check` · smoke `"0213A exclusive attribution: …"`, `"0213A operations: …"`, `"0213A paired window: …"`
 - [x] A.3 Publicar `Memory.stats.cpu.sankey` sob `guard("stats.cpuSankey")` em `src/main.js` (+ `hangSankey` em `src/utils/stats.js`); span de custo; flag desligada publica nada. `(A8–A10)` (escrito; smoke a rodar pelo lead)
   - verify: `node --check src/main.js` · smoke `"0213A cost: …"`, `"0213A disabled: …"`
 - [x] A.4 `test/cpuSankeyCases.js` + registro em `test/smoke.js`. `(A1–A10)` (escrito; smoke a rodar pelo lead)
   - verify: smoke verde, 0 FAIL
-- [ ] A.5 `exporter.py`: `screeps_cpu_flow{source,target}` (+ cabeçalho `screeps_cpu_head`). `(A11)`
+- [x] A.5 `exporter.py`: `screeps_cpu_path{group,kind,leaf}` (intent 0.2/acao vs logica otimizavel, grupo unificado `creeps`) (+ cabeçalho `screeps_cpu_sankey_head`). `(A11)`
   - verify: `python -m py_compile exporter.py` · lead confere `/metrics`
-- [ ] A.6 `grafana.json`: painel Sankey A (instant query → tabela `source,target,value`, header do gasto/limite/bucket). Lead aplica no dashboard vivo.
+- [x] A.6 `grafana.json`: painel Sankey A ("CPU — para onde vai", instant query `sum_over_time/count_over_time` no `$__range` → colunas group, kind, leaf, value; descrição atualizada; header panel 361 mantido). Lead aplica no dashboard vivo.
   - verify: JSON válido · painel renderiza no Grafana vivo
 - [ ] A.7 `npx grunt`; `ROADMAP.md` 0213A → done; `ARCHITECTURE.md` (chave `stats.cpu.sankey`).
 - [ ] A.8 Ao vivo (uma consulta, `node tools/screeps-api.js memory stats.cpu.sankey`): soma das folhas = gasto; `spent` próximo do medidor existente; custo do span `stats.cpuSankey` pequeno.
@@ -38,7 +38,7 @@ não fazem deploy nem consultas à API do Screeps (lead).
   - verify: `node --check` · smoke `"0213B source accumulators: …"`, `"0213B sink accumulators: …"`
 - [x] B.3 Pares de terminal em `terminalOps.js` (id do par, enviado/chegou/taxa). `(B3)`
   - verify: smoke `"0213B terminal pairs: …"`
-- [x] B.4 Delta de reserva, resíduo e fechamento atômico da janela; `Memory.stats.economy`. `(B4–B7)`
+- [x] B.4 Delta de reserva, resíduo e fechamento atômico da janela (janela de 14 ticks ~ 1 min); `Memory.stats.economy`. `(B4–B7)`
   - verify: smoke `"0213B reserve delta: …"`, `"0213B residual: …"`, `"0213B conservation: …"`, `"0213B paired window: …"`
 - [x] B.5 `src/utils/energyFlowStore.js` + pseudo-chave no `planStore`; restauração com lacuna como `coverage`. `(B8)`
   - verify: `node --check` · smoke `"0213B persist: …"`
@@ -48,7 +48,7 @@ não fazem deploy nem consultas à API do Screeps (lead).
   - verify: smoke verde, 0 FAIL
 - [x] B.8 `exporter.py`: `screeps_energy_path{source,room,sink}`, `screeps_energy_head`, `screeps_energy_transfer{from,to,phase}`. `(B11)`
   - verify: `python -m py_compile exporter.py`
-- [x] B.9 `grafana.json`: painel Sankey B ("Energia — de onde vem e para onde vai", netsage-sankey-panel). Lead aplica no dashboard vivo.
+- [x] B.9 `grafana.json`: painel Sankey B ("Energia — de onde vem e para onde vai", netsage-sankey-panel, instant query `sum_over_time/count_over_time` no `$__range`). Lead aplica no dashboard vivo.
 - [ ] B.10 `npx grunt`; `ROADMAP.md`/`ARCHITECTURE.md` (módulos novos, `stats.economy`, segmento) — pelo lead.
 - [ ] B.11 Ao vivo: `unaccounted` pequeno em relação ao fluxo; `coverage >= 0.9` volta em poucos ticks depois do próximo deploy; conferir terminal enviado vs chegou — pelo lead.
 

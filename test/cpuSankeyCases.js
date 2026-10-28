@@ -6,7 +6,7 @@ module.exports = function (project, assert) {
     const load = (name) => require(path.join(project, "src/utils", name));
     const fresh = (name) => { delete require.cache[require.resolve(path.join(project, "src/utils", name))]; return load(name); };
     const saved = { game: global.Game, memory: global.Memory };
-    const modules = ["cpuAccounting", "cpuMeter", "cpuSankey"].map((name) => {
+    const modules = ["cpuAccounting", "cpuMeter", "intentMeter", "cpuSankey"].map((name) => {
         const file = require.resolve(path.join(project, "src/utils", name)); return { file, entry: require.cache[file] };
     });
     const approx = (a, b) => Math.abs(a - b) < 1e-6;
@@ -20,8 +20,9 @@ module.exports = function (project, assert) {
         global.Game = { time: 1000, shard: { name: "sankey-test" }, cpu: { limit: 20, bucket: 5000, getUsed: () => state.used } };
         fresh("cpuAccounting");
         const meter = fresh("cpuMeter");
+        const intent = fresh("intentMeter");
         const sankey = fresh("cpuSankey");
-        return { state, meter, sankey };
+        return { state, meter, intent, sankey };
     }
     // One game tick in main.js order: sankey guard first, creeps, modules, then endTick.
     function tick(r, time, spec) {
@@ -33,10 +34,21 @@ module.exports = function (project, assert) {
         const on = sankey.active();
         (spec.creeps || []).forEach((c) => {
             const op = on ? sankey.enter(c.role, c.mem) : null;
-            if (on && c.run !== false) sankey.creepDone(c.role, op, c.cpu);
+            if (on && c.run !== false) {
+                sankey.creepStart(c.role, op);
+                if (c.intents) {
+                    for (const act in c.intents) sankey.recordIntent(op !== null ? "operations" : c.role + "s", act, c.intents[act]);
+                }
+                sankey.creepDone(c.role, op, c.cpu);
+            }
         });
         (spec.modules || []).forEach((m) => meter.record("modules", m[0], m[1]));
         (spec.structures || []).forEach((s) => meter.record("structures", s[0], s[1]));
+        if (spec.intents) {
+            for (const grp in spec.intents) {
+                for (const act in spec.intents[grp]) sankey.recordIntent(grp, act, spec.intents[grp][act]);
+            }
+        }
         state.used = spec.script;
         meter.endTick();
         state.bucket += Game.cpu.limit - spec.charged;
@@ -103,9 +115,9 @@ module.exports = function (project, assert) {
             assert(snap && approx(group(snap, "other")[1], 10.14),
                 "0213A exclusive attribution: 'other' is what nothing measured (25 - 14.86 = 10.14, got " + (snap && group(snap, "other")[1]) + ")");
             const names = snap.groups.map((g) => g[0]);
-            assert(["remoteMiners", "reservers", "defenderStrikers"].every((n) => names.indexOf(n) === -1) &&
-                approx(group(snap, "looters")[1], 0.3) && approx(group(snap, "scouts")[1], 0.2) && approx(group(snap, "haulers")[1], 4),
-                "0213A operations: loot/remote/squad/reserve creeps leave their role group; a creep without an operation (looter with no target, scout waypoint) stays in its role (" + names.join(",") + ")");
+            assert(names.includes("creeps") && ["remoteMiners", "reservers", "defenderStrikers", "haulers", "looters", "scouts", "builders"].every((n) => names.indexOf(n) === -1) &&
+                approx(group(snap, "creeps")[1], 4.5) && approx(group(snap, "creeps")[2], 7),
+                "0213A operations: loot/remote/squad/reserve creeps go to operations; all creeps without an operation are unified into one group 'creeps' (" + names.join(",") + ")");
             const opRows = JSON.stringify(snap.ops);
             assert(snap.ops.length === 4 && snap.ops[0][0] === "remote" && snap.ops[0][1] === "W7N42" && approx(snap.ops[0][2], 1.8) &&
                 snap.ops[1][0] === "loot" && snap.ops[1][1] === "W16N40" && approx(snap.ops[1][2], 1) &&
@@ -114,11 +126,9 @@ module.exports = function (project, assert) {
                 "0213A operations: loot/remote helper creeps are attributed to 'operation <kind> <room>' by target room (squad: the squad's room, reserver: its mission), heaviest first (" + opRows + ")");
             assert(approx(group(snap, "operations")[1], 3.45) && approx(group(snap, "operations")[1], snap.ops.reduce((n, o) => n + o[2], 0)),
                 "0213A operations: the operations group is the sum of its published rows");
-            const haulers = group(snap, "haulers");
-            assert(approx(haulers[2], 4) && approx(haulers[1] / haulers[2], 1) && approx(group(snap, "looters")[2], 1) && approx(group(snap, "operations")[2], 7),
-                "0213A creeps per group: count and cpu per creep are published for role groups (haulers " + JSON.stringify(haulers) + ")");
-            assert(group(snap, "builders") && group(snap, "builders")[2] === 1 && group(snap, "builders")[1] === 0,
-                "0213A creeps per group: a throttled creep (no CPU this tick) still counts in the population");
+            const creepsGrp = group(snap, "creeps");
+            assert(approx(creepsGrp[1], 4.5) && approx(creepsGrp[2], 7) && approx(creepsGrp[1] / creepsGrp[2], 4.5 / 7) && approx(group(snap, "operations")[2], 7),
+                "0213A creeps per group: count and cpu per creep are published for unified creeps group (creeps " + JSON.stringify(creepsGrp) + ")");
             assert(approx(snap.head.limit, 20) && approx(snap.head.over, 5) && snap.head.bucket === 4975 && approx(snap.head.spent, 25),
                 "0213A header: spent, limit, over-limit and bucket are published; over-limit = max(0, spent - limit) (" + JSON.stringify(snap.head) + ")");
             assert(approx(snap.head.memEst, 2) && approx(group(snap, "memory+instrumentation")[1], 3.51),
@@ -218,6 +228,74 @@ module.exports = function (project, assert) {
                 "0213A disabled: stats.flows.cpu.enabled = false publishes nothing");
             assert(!r.meter.live().spans["stats.cpuSankey"] && !r.meter.live().modules["stats.cpuSankey"],
                 "0213A disabled: stats.flows.cpu.enabled = false adds no span (and main.js never makes the guard call)");
+        }
+
+        // --- A1-A6 intent vs script: per-group intent attribution and invariant ------------------
+        {
+            const r = rig({ windowTicks: 3 });
+            const spec = {
+                script: 15, charged: 15,
+                creeps: [
+                    { role: "hauler", mem: { home: "W1N1" }, cpu: 3, intents: { "creep.move": 5, "creep.transfer": 2 } },
+                    { role: "remoteMiner", mem: { targetRoom: "W7N42" }, cpu: 2, intents: { "creep.harvest": 3, "creep.move": 1 } },
+                ],
+                modules: [["spawn", 1.5], ["tower", 0.8]],
+                intents: {
+                    managers: { "spawn.spawnCreep": 1, "tower.repair": 2 }
+                }
+            };
+            for (let t = 600; t <= 603; t++) tick(r, t, spec);
+            const snap = r.sankey.snapshot();
+            assert(snap && snap.intents, "0213A intents: snap.intents is published in Memory.stats.cpu.sankey");
+            const creepIntents = snap.intents.creeps;
+            assert(creepIntents && approx(creepIntents["creep.move"], 1) && approx(creepIntents["creep.transfer"], 0.4),
+                "0213A intents: group creeps has per-action intent CPU published (5*0.2/1=1, 2*0.2=0.4) (" + JSON.stringify(creepIntents) + ")");
+            const opIntents = snap.intents.operations;
+            assert(opIntents && approx(opIntents["creep.harvest"], 0.6) && approx(opIntents["creep.move"], 0.2),
+                "0213A intents: operations group has per-action intent CPU published (" + JSON.stringify(opIntents) + ")");
+            const mgrIntents = snap.intents.managers;
+            assert(mgrIntents && approx(mgrIntents["spawn.spawnCreep"], 0.2) && approx(mgrIntents["tower.repair"], 0.4),
+                "0213A intents: managers group has per-action intent CPU published (" + JSON.stringify(mgrIntents) + ")");
+
+            // Invariant test: per group, intent + script == group CPU; totals sum to head.spent
+            snap.groups.forEach((g) => {
+                const gName = g[0], gCpu = g[1];
+                const gIntents = (snap.intents && snap.intents[gName]) || {};
+                const intentSum = Object.keys(gIntents).reduce((s, k) => s + gIntents[k], 0);
+                assert(intentSum <= gCpu + 1e-6, "0213A invariant: group " + gName + " intent (" + intentSum + ") <= group CPU (" + gCpu + ")");
+                const script = Math.max(0, gCpu - intentSum);
+                assert(approx(intentSum + script, gCpu), "0213A invariant: group " + gName + " intent + script == group CPU");
+            });
+            assert(approx(sum(snap), snap.head.spent), "0213A invariant: sum of groups equals head.spent");
+
+            // Over-intent clamp test: if intent > group CPU, intent is capped and script is 0
+            const r2 = rig({ windowTicks: 2 });
+            const overSpec = {
+                script: 5, charged: 5,
+                creeps: [{ role: "hauler", mem: {}, cpu: 0.3, intents: { "creep.move": 10 } }] // 10*0.2 = 2.0 intent vs 0.3 cpu
+            };
+            for (let t = 700; t <= 702; t++) tick(r2, t, overSpec);
+            const s2 = r2.sankey.snapshot();
+            const h2 = s2 && s2.intents && s2.intents.creeps;
+            assert(h2 && approx(h2["creep.move"], 0.3), "0213A invariant: intent exceeding group CPU is clamped to group CPU (" + JSON.stringify(h2) + ")");
+        }
+
+
+        // --- A4 14-tick window: closes at 14 observed ticks, rates are per-tick independent of length ---
+        {
+            const r = rig(); // default windowTicks is 14
+            const spec = { script: 12, charged: 12, creeps: [{ role: "hauler", mem: {}, cpu: 4 }] };
+            for (let t = 800; t <= 813; t++) {
+                tick(r, t, spec);
+                assert(r.sankey.snapshot() === null, "0213A 14-tick window: stays open before 14 observed ticks");
+            }
+            tick(r, 814, spec); // 15th call folds 14th tick (813)
+            const snap = r.sankey.snapshot();
+            assert(snap && snap.ticks === 14 && snap.from === 800 && snap.to === 813,
+                "0213A 14-tick window: closes at 14 observed ticks (" + JSON.stringify(snap && [snap.ticks, snap.from, snap.to]) + ")");
+            assert(approx(snap.head.spent, 12), "0213A 14-tick window: results are per-tick averages independent of window length");
+            const creepsGrp = group(snap, "creeps");
+            assert(creepsGrp && approx(creepsGrp[1], 4) && approx(creepsGrp[2], 1), "0213A 14-tick window: group creeps published with per-tick CPU and population");
         }
     } finally {
         global.Game = saved.game; global.Memory = saved.memory;

@@ -184,11 +184,15 @@ function meterKey(label) {
 function guard(label, fn, group, key, group2, key2) {
     const module = meterKey(label);
     if (!cpuTier.allows(module)) { cpuTier.skip(module); return; }
+    const prevGroup = intentMeter.getActiveGroup();
+    if (!prevGroup) intentMeter.setActiveGroup("managers");
     const start = Game.cpu.getUsed();
     try {
         fn();
     } catch (e) {
         console.log("[" + label + "] " + (e && e.stack ? e.stack : e));
+    } finally {
+        intentMeter.setActiveGroup(prevGroup);
     }
     const used = Game.cpu.getUsed() - start;
     cpuMeter.record("modules", module, used);
@@ -439,6 +443,7 @@ module.exports.loop = function () {
                 if (creepLogic[role]) {
                     const workRoom = creep.memory.home || creep.room.name;
                     if (!creepAllowed) { cpuTier.skip("creep"); continue; }
+                    if (sankeyOn) cpuSankey.creepStart(role, operation);
                     try {
                         try { utils.traffic.record(creep); } catch (e) { console.log("[traffic:" + name + "] " + (e && e.stack ? e.stack : e)); }
                         creepLogic[role].run(creep);
@@ -490,6 +495,7 @@ module.exports.loop = function () {
             const structureAllowed = cpuTier.allows("structure");
             lap = Game.cpu.getUsed();
             const dispatched = structureIndex.resolve();
+            intentMeter.setActiveGroup("managers");
             for (let i = 0; i < dispatched.length; i++) {
                 const structure = dispatched[i];
                 const structureType = structure.structureType;
@@ -509,6 +515,7 @@ module.exports.loop = function () {
                     structureMeter.hit("structures", structureType, used);
                 }
             }
+            intentMeter.setActiveGroup(null);
             structureMeter.flush();
             // free up memory if structure no longer exists
             for (var sid in Memory.structures) {

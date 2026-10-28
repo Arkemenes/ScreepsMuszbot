@@ -380,7 +380,7 @@ function step() {
     }
 
     win.ticks++;
-    const target = intCfg("windowTicks", 1000);
+    const target = intCfg("windowTicks", 14);
     if (win.ticks >= target) close(now);
 }
 

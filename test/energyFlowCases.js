@@ -229,23 +229,23 @@ module.exports = function (project, assert) {
             );
         }
 
-        // --- B7: Paired window (~1000-tick window closes atomically, per-tick rates) ---------
+        // --- B7: Paired window (~14-tick window closes atomically, per-tick rates) ---------
         {
-            const r = rig({ enabled: true, windowTicks: 10 });
-            for (let t = 1000; t < 1009; t++) {
+            const r = rig({ enabled: true }); // default windowTicks is 14
+            for (let t = 1000; t < 1013; t++) {
                 Game.time = t;
                 r.flow.recordHarvest("W1N1", 100);
                 r.flow.tick();
                 assert(r.flow.snapshot() === null, "window stays open before target ticks");
             }
-            Game.time = 1009;
+            Game.time = 1013;
             r.flow.recordHarvest("W1N1", 100);
             r.flow.tick();
             const snap = r.flow.snapshot();
             assert(
-                snap && snap.ticks === 10 && snap.from === 1000 && snap.to === 1009 &&
-                approx(snap.head.in, 100), // 1000 total / 10 ticks = 100/tick
-                "0213B paired window: ~1000-tick window closes atomically, per-tick rates (÷ ticks) are published"
+                snap && snap.ticks === 14 && snap.from === 1000 && snap.to === 1013 &&
+                approx(snap.head.in, 100), // 1400 total / 14 ticks = 100/tick
+                "0213B paired window: ~14-tick window closes atomically, per-tick rates (÷ ticks) are published independent of window length"
             );
         }
 

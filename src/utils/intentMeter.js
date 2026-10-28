@@ -31,6 +31,20 @@ const ACTIONS = {
 
 let counts = {};
 let installed = false;
+let activeGroup = null;
+let tap = null;
+
+function setTap(fn) {
+    tap = typeof fn === "function" ? fn : null;
+}
+
+function setActiveGroup(group) {
+    activeGroup = typeof group === "string" && group ? group : null;
+}
+
+function getActiveGroup() {
+    return activeGroup;
+}
 
 function label(cls) {
     if (cls === "Creep") return "creep";
@@ -45,7 +59,10 @@ function wrap(proto, name, key) {
     const dryRunAware = name === "spawnCreep";
     const wrapped = function () {
         const result = original.apply(this, arguments);
-        if (result === 0 && !(dryRunAware && arguments[2] && arguments[2].dryRun)) counts[key] = (counts[key] || 0) + 1;
+        if (result === 0 && !(dryRunAware && arguments[2] && arguments[2].dryRun)) {
+            counts[key] = (counts[key] || 0) + 1;
+            if (tap !== null) tap(activeGroup, key);
+        }
         return result;
     };
     wrapped.intentKey = key;
@@ -71,4 +88,4 @@ function drain() {
     return out;
 }
 
-module.exports = { install, drain, wrap, INTENT_CPU };
+module.exports = { install, drain, wrap, INTENT_CPU, setTap, setActiveGroup, getActiveGroup };

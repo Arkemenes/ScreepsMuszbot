@@ -27,6 +27,7 @@
 // a global reset). Work per tick is O(keys): one add per creep, one per guard, one fold.
 const config = require("./config");
 const cpuMeter = require("./cpuMeter");
+const intentMeter = require("./intentMeter");
 
 const CFG = "stats.flows.cpu.";
 const BUCKET_MAX = 10000;
@@ -59,12 +60,12 @@ function map() {
 
 function freshWindow() {
     return { ticks: 0, from: null, to: null, spent: 0, limit: 0, over: 0, post: 0, postTicks: 0, instr: 0,
-        roles: map(), ops: map(), mods: map() };
+        roles: map(), ops: map(), mods: map(), intents: map() };
 }
 
 function freshTick(tick, bucket, limit, prelude) {
     return { tick, bucket, limit, prelude: prelude > 0 ? prelude : 0,
-        roleCpu: map(), rolePop: map(), opCpu: map(), opPop: map(), mods: map() };
+        roleCpu: map(), rolePop: map(), opCpu: map(), opPop: map(), mods: map(), intents: map() };
 }
 
 function round(value) {
@@ -115,9 +116,30 @@ function enter(role, mem) {
 }
 
 // The CPU the creep just cost (main's lap delta, the same number the meter records).
+function creepStart(role, op) {
+    intentMeter.setActiveGroup(op !== null ? "operations" : "creeps");
+}
+
 function creepDone(role, op, used) {
+    intentMeter.setActiveGroup(null);
     if (op === null) cur.roleCpu[role] = (cur.roleCpu[role] || 0) + used;
     else cur.opCpu[op] = (cur.opCpu[op] || 0) + used;
+}
+
+function onIntent(group, key) {
+    if (cur === null || cur.tick !== Game.time) return;
+    const g = group || (key.indexOf("creep.") === 0 ? "creeps" : "managers");
+    const targetGroup = (g === "operations" || g === "managers" || g === "memory+instrumentation" || g === "other") ? g : "creeps";
+    const slot = cur.intents[targetGroup] || (cur.intents[targetGroup] = map());
+    slot[key] = (slot[key] || 0) + 1;
+}
+
+function recordIntent(group, key, count) {
+    if (cur === null) return;
+    const g = group || (key.indexOf("creep.") === 0 ? "creeps" : "managers");
+    const targetGroup = (g === "operations" || g === "managers" || g === "memory+instrumentation" || g === "other") ? g : "creeps";
+    const slot = cur.intents[targetGroup] || (cur.intents[targetGroup] = map());
+    slot[key] = (slot[key] || 0) + (count !== undefined ? count : 1);
 }
 
 // cpuMeter tap: guard()ed modules and structure types of this tick
@@ -171,6 +193,14 @@ function fold(t, now, bucket, limit) {
     win.over += Math.max(0, spent - t.limit);
     win.post += post;
     win.instr += instrCpu;
+    for (k in t.intents) {
+        const src = t.intents[k];
+        const dstKey = (k === "operations" || k === "managers" || k === "memory+instrumentation" || k === "other") ? k : "creeps";
+        const dst = win.intents[dstKey] || (win.intents[dstKey] = map());
+        for (const act in src) {
+            dst[act] = (dst[act] || 0) + src[act];
+        }
+    }
 }
 
 // Entries {name, cpu} sorted heaviest first (ties by name, so the labels are stable): the top
@@ -209,18 +239,21 @@ function close(now, bucket) {
     if (topMgrs.other !== null) mgrs.push(["other", topMgrs.other]);
     let mgrCpu = 0;
     mgrs.forEach((e) => { mgrCpu += e[1]; });
-    // role groups: every leaf below is the rounded number that is published, so they add up
-    const roleEntries = [];
-    for (k in win.roles) roleEntries.push({ name: k + "s", cpu: win.roles[k].cpu / n, creeps: win.roles[k].creeps / n });
-    roleEntries.sort((a, b) => b.cpu - a.cpu || (a.name < b.name ? -1 : 1));
+    // creep group: all creep roles without an operation are unified into "creeps"
+    let totalCreepCpu = 0;
+    let totalCreepPop = 0;
+    for (k in win.roles) {
+        totalCreepCpu += win.roles[k].cpu / n;
+        totalCreepPop += win.roles[k].creeps / n;
+    }
     const groups = [];
     let leaves = 0;
-    roleEntries.forEach((e) => {
-        const cpu = round(e.cpu);
-        if (cpu === 0 && e.creeps === 0) return;
-        groups.push([e.name, cpu, Math.round(e.creeps * 100) / 100]);
-        leaves += cpu;
-    });
+    const creepCpu = round(totalCreepCpu);
+    const creepPop = Math.round(totalCreepPop * 100) / 100;
+    if (creepCpu > 0 || creepPop > 0) {
+        groups.push(["creeps", creepCpu, creepPop]);
+        leaves += creepCpu;
+    }
     const instrCpu = round((win.instr + win.post) / n);
     groups.push(["operations", opsCpu, Math.round(opCreeps * 100) / 100]);
     groups.push(["managers", mgrCpu, 0]);
@@ -229,13 +262,47 @@ function close(now, bucket) {
     let other = round(round(win.spent / n) - leaves);
     if (other < 0) other = 0; // rounding only: the tick-level partition never overshoots
     groups.push(["other", other, 0]);
+    const pubIntents = map();
+    for (k in win.intents) {
+        const actMap = win.intents[k];
+        const groupMap = map();
+        let groupIntentCpu = 0;
+        for (const act in actMap) {
+            const cpu = round((actMap[act] * intentMeter.INTENT_CPU) / n);
+            if (cpu > 0) {
+                groupMap[act] = cpu;
+                groupIntentCpu += cpu;
+            }
+        }
+        if (groupIntentCpu > 0) {
+            const grp = groups.find((g) => g[0] === k);
+            const maxCpu = grp ? grp[1] : 0;
+            if (groupIntentCpu > maxCpu && maxCpu > 0) {
+                const factor = maxCpu / groupIntentCpu;
+                let adjTotal = 0;
+                const acts = Object.keys(groupMap);
+                acts.forEach((act, idx) => {
+                    if (idx === acts.length - 1) {
+                        groupMap[act] = round(maxCpu - adjTotal);
+                    } else {
+                        const scaled = round(groupMap[act] * factor);
+                        groupMap[act] = scaled;
+                        adjTotal += scaled;
+                    }
+                });
+            } else if (maxCpu <= 0) {
+                continue;
+            }
+            pubIntents[k] = groupMap;
+        }
+    }
     published = {
         at: now, ticks: n, from: win.from, to: win.to,
         head: {
             spent: round(leaves + other), limit: round(win.limit / n), over: round(win.over / n),
             bucket, memEst: win.postTicks > 0 ? round(win.post / win.postTicks) : null, memTicks: win.postTicks,
         },
-        groups, ops, mgrs,
+        groups, ops, mgrs, intents: pubIntents,
     };
     win = freshWindow();
 }
@@ -245,9 +312,10 @@ function step(prelude) {
     const bucket = Game.cpu.bucket;
     const limit = Game.cpu.limit;
     cpuMeter.setTap(onMeter);
+    intentMeter.setTap(onIntent);
     if (cur !== null) fold(cur, now, bucket, limit);
     cur = freshTick(now, bucket, limit, prelude);
-    const target = intCfg("windowTicks", 100);
+    const target = intCfg("windowTicks", 14);
     // a window open for far longer than its length (a long run of unobservable ticks) restarts
     if (win.ticks > 0 && now - win.from > target * 4) win = freshWindow();
     if (win.ticks >= target) close(now, bucket);
@@ -259,6 +327,7 @@ function step(prelude) {
 function tick(prelude) {
     if (!enabled()) {
         cpuMeter.setTap(null);
+        intentMeter.setTap(null);
         cur = null;
         return;
     }
@@ -280,6 +349,7 @@ function reset() {
     win = freshWindow();
     published = null;
     cpuMeter.setTap(null);
+    intentMeter.setTap(null);
 }
 
-module.exports = { enabled, tick, active, enter, creepDone, operationOf, snapshot, reset };
+module.exports = { enabled, tick, active, enter, creepStart, creepDone, operationOf, snapshot, reset, recordIntent, onIntent };

@@ -51,10 +51,14 @@ Três painéis no dashboard `grafana.json` (e no dashboard vivo), entregues em
 
 - **A — CPU Sankey:** `Memory.stats.cpu.sankey` com atribuição **exclusiva**
   (cada CPU gasto cai em exatamente um destino; a soma fecha no total medido),
-  janela pareada de 100 ticks, gauges rotulados no exporter, painel Sankey.
+  janela pareada de 14 ticks (~1 min a ~14 ticks/min, alinhada à raspagem de 60s do Prometheus),
+  gauges rotulados no exporter (`screeps_cpu_path{group,kind,leaf}` com grupo unificado `creeps`
+  para todas as roles sem operação, dividindo custo de intent vs lógica de script otimizável),
+  painel Sankey com média sobre o intervalo selecionado no painel ($__range).
 - **B — Energia Sankey:** acumuladores por sala de fontes e destinos, pares de
   terminal, delta de reserva e resíduo; `Memory.stats.economy` (salas e
-  transferências); gauges; painel Sankey.
+  transferências, janela pareada de 14 ticks / ~1 min); gauges; painel Sankey com
+  média sobre o intervalo selecionado no painel ($__range).
 - **C — ROI por atividade:** `memory.activityId` na criação do creep, custos e
   entregas por atividade, valoração por snapshot de mercado, janela e vida
   inteira; atividades encerradas num segmento limitado; gauges; tabela.
@@ -68,7 +72,11 @@ dedicados** (não o flattener) com cardinalidade limitada (top-N + `other`, slot
 estáveis para atividades); janelas persistem entre resets globais como a 0211
 (segmento via `planStore`); o CPU gasto na instrumentação é medido e pequeno;
 "Memory write" aparece como **resíduo estimado pós-script**, rotulado como
-estimativa.
+estimativa; as janelas do bot foram encurtadas para ~1 minuto (14 ticks a ~4,3 s/tick)
+para que cada raspagem do Prometheus (60 s) veja uma janela nova (o exporter guarda
+somente o último snapshot); os painéis do Grafana exibem a média sobre o intervalo
+selecionado ($__range) via instant query com `sum_over_time(...) / scalar(count_over_time(...))`
+dividindo pelo número de janelas publicadas (caminhos ausentes contam como 0).
 
 ## In scope
 
@@ -100,11 +108,15 @@ Strings em inglês/código são as assertions dos arquivos de caso
 ### Tranche A — CPU Sankey
 
 A1. `"0213A exclusive attribution: every CPU unit lands in exactly one leaf, leaves sum to the measured total"`
-    — folhas = grupos de role (`haulers`, `upgraders`, `miners`, `builders`, … = nome do role + `s`),
+    — folhas = grupo `creeps` (unificando todos os roles sem operação: haulers, miners, builders, upgraders, scouts, etc.),
     `operations` por sala-alvo, `managers` por subsistema, `memory+instrumentation`,
     `other`; `sum(leaves) == head.spent` (tolerância 1e-6). Os módulos/roles/estruturas/spans/intents do
     medidor **se sobrepõem** (nunca somá-los): a partição exclusiva é construída a partir do CPU por creep
     (operação > role) e dos módulos `guard()` menos `creep`/`structure` (ver `plan.md`).
+    **Reconciliação intent vs script:** o caminho publicado no Sankey usa 3 estágios (`screeps_cpu_path{group,kind,leaf}`):
+    estágio 1 = grupo (`creeps`, `operations`, `managers`, `memory+instrumentation`, `other`); estágio 2 = kind ("intent 0.2/acao" vs "logica otimizavel"); estágio 3 = detalhe
+    (para intent: `class.method` como `creep.move`, `spawn.spawnCreep`; para script: folha de subsistema/operação ou `<group> (script)`).
+    Invariante: por grupo, intent + script == group CPU (script = max(0, group - intent)); totals somam `head.spent`.
 A2. `"0213A operations: loot/remote/helper creeps are attributed to 'operation <kind> <room>' by memory.activityId or target room, not to their role"`
     — usa o delta de CPU por creep já medido; um creep sem operação cai no grupo do role. **Reconciliado:**
     hoje a operação vem dos campos de memória que os roles já carregam (`memory.targetRoom` de looter /
@@ -112,14 +124,14 @@ A2. `"0213A operations: loot/remote/helper creeps are attributed to 'operation <
     `Memory.squads[squadId].room`); o scout fica de fora (sua `targetRoom` é waypoint de exploração).
     `memory.activityId` só existe com a tranche C e passa a ter precedência então. A operação é resolvida
     **antes** de o role rodar (o role pode limpar a própria `targetRoom`).
-A3. `"0213A creeps per group: count and cpu per creep are published for role groups"` (ex.: "21 creeps · 0,42").
-    A população é a média por tick de creeps com role (contados antes do throttle); o grupo `operations`
-    publica também a população média dos seus creeps, os demais grupos não-role publicam 0.
-A4. `"0213A paired window: the published snapshot comes from one closed 100-tick window, header and edges agree"`
+A3. `"0213A creeps per group: count and cpu per creep are published for unified creeps group"` (ex.: "21 creeps · 0,42").
+    A população é a média por tick de creeps com role sem operação unificados em `creeps` (contados antes do throttle); o grupo `operations`
+    publica também a população média dos seus creeps, os demais grupos publicam 0.
+A4. `"0213A paired window: the published snapshot comes from one closed 14-tick window, header and edges agree"`
     — `limit`, `bucket`, `spent`, `overLimit` e as arestas vêm do mesmo fechamento. **Reconciliado:** a janela
-    fecha após `windowTicks` ticks *observados*: um tick só entra quando o tick seguinte mostra o bucket
+    fecha após `windowTicks` ticks *observados* (default 14 ticks ~ 1 min): um tick só entra quando o tick seguinte mostra o bucket
     (`limit + bucket - bucket'`, como `cpuAccounting`); tick com bucket saturado/vazio, lacuna ou mudança de
-    limite é descartado inteiro (nunca meia média). `ticks` = ticks observados, `from..to` pode ser maior.
+    limite é descartado inteiro (nunca meia média). `ticks` = ticks observados, `from..to` pode ser maior. Resultados são médias por tick independentes da duração da janela.
 A5. `"0213A header: spent, limit, over-limit and bucket are published; over-limit = max(0, spent - limit)"`.
     **Reconciliado:** `spent` = CPU debitado do bucket por tick (script + resíduo pós-script) e `over` = média
     por tick de `max(0, spent_tick - limit)` — `max(média - limite, 0)` esconderia saques intercalados com
@@ -138,7 +150,7 @@ A8. `"0213A persist: a heap reset keeps the last closed window available to the 
     rebuild de `Memory.stats` e de um reset de heap até a próxima janela fechar.
 A9. `"0213A cost: instrumentation span 'stats.cpuSankey' is recorded and the per-tick work is O(groups)"`.
 A10. `"0213A disabled: stats.flows.cpu.enabled = false publishes nothing and adds no span"`.
-A11. Exporter: `"exporter emits screeps_cpu_flow{source,target}"` e painel Sankey A em `grafana.json` (check manual + `python -m py_compile exporter.py`).
+A11. Exporter: `"exporter emits screeps_cpu_path{group,kind,leaf}"` e painel Sankey A em `grafana.json` (instant query `sum_over_time(screeps_cpu_path[$__range]) / scalar(count_over_time(screeps_cpu_sankey_head{field="ticks"}[$__range]))` em formato de tabela, refletindo a média do intervalo selecionado; grupo unificado `creeps`).
 
 ### Tranche B — energia Sankey
 
@@ -149,11 +161,11 @@ B3. `"0213B terminal pairs: sent and arrived are matched by transfer, fee = sent
 B4. `"0213B reserve delta: storage+terminal stock change over the window is shown as 'to reserve'/'from reserve', never as income or spend"`.
 B5. `"0213B residual: unaccounted = sources - sinks - reserveDelta - fees, published with its sign; the Sankey draws it as 'unaccounted'"`.
 B6. `"0213B conservation: on a stubbed 3-room economy sources == sinks + reserve delta + residual"`.
-B7. `"0213B paired window: ~1000-tick window closes atomically, per-tick rates (÷ ticks) are published"`.
+B7. `"0213B paired window: ~14-tick window closes atomically, per-tick rates (÷ ticks) are published independent of window length"`.
 B8. `"0213B persist: windows survive a heap reset, gap shows as coverage < 1 rather than zero flow"` (modelo da 0211, segmento via `planStore`).
 B9. `"0213B cardinality: rooms ≤ owned rooms, remotes top-N + other, labels stable"`.
 B10. `"0213B cost: span 'stats.energyFlow' recorded; accumulate-on-event, no per-tick room scan added"`.
-B11. Exporter `screeps_energy_flow{source,target}` + painel Sankey B + linha de texto *enviado → chegou, taxa*.
+B11. Exporter `screeps_energy_path{source,room,sink}` + painel Sankey B em `grafana.json` (instant query `sum_over_time(screeps_energy_path[$__range]) / scalar(count_over_time(screeps_energy_head{field="ticks"}[$__range]))` em formato de tabela, refletindo a média do intervalo selecionado).
 
 ### Tranche C — ROI por atividade
 

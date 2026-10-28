@@ -1246,9 +1246,9 @@ const defaults = {
         // ROADMAP 0213: flow panels for Grafana (Sankey). One independent flag per tranche.
         flows: {
             cpu: {
-                // utils/cpuSankey: Memory.stats.cpu.sankey, one closed window every windowTicks
+                // utils/cpuSankey: Memory.stats.cpu.sankey, one closed window every windowTicks (~1 min @ ~14 ticks/min)
                 enabled: true,
-                windowTicks: 100,
+                windowTicks: 14,
                 // operations ("loot W16N40") and managers kept by name, the rest folds into "other"
                 topOps: 8,
                 topManagers: 8,
@@ -1257,10 +1257,10 @@ const defaults = {
                 instrumentation: ["stats", "stats.cpuSankey", "intentMeter", "energyReport", "labReport", "terminalReport", "memoryCleanup"],
             },
             energy: {
-                // utils/energyFlow: Memory.stats.economy, ~1000-tick paired window
+                // utils/energyFlow: Memory.stats.economy, ~14-tick (~1 min) paired window
                 enabled: true,
-                windowTicks: 1000,
-                sampleTicks: 10,
+                windowTicks: 14,
+                sampleTicks: 2,
                 remotesTopN: 6,
                 persist: {
                     enabled: true,

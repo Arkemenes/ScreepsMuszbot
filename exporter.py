@@ -55,7 +55,7 @@ collection_window_covered = Gauge('screeps_collection_window_covered', '1 se o i
 collection_repeated = Gauge('screeps_collection_repeated', '1 se a coleta repetiu o mesmo Game.time')
 
 # --- CPU Sankey (ROADMAP 0213A): Memory.stats.cpu.sankey ---
-cpu_path = Gauge('screeps_cpu_path', 'Caminho do Sankey de CPU (CPU/tick, média da janela)', ['fund', 'group', 'leaf'])
+cpu_path = Gauge('screeps_cpu_path', 'Caminho do Sankey de CPU (CPU/tick, média da janela)', ['group', 'kind', 'leaf'])
 cpu_sankey_group = Gauge('screeps_cpu_sankey_group', 'CPU/tick por grupo do Sankey', ['group'])
 cpu_sankey_creeps = Gauge('screeps_cpu_sankey_creeps', 'População média por grupo do Sankey', ['group'])
 cpu_sankey_cpu_per_creep = Gauge('screeps_cpu_sankey_cpu_per_creep', 'CPU/tick por creep em cada grupo com população', ['group'])
@@ -327,12 +327,13 @@ def _sankey_leaves(entries, taken, other_label, suffix, label_of):
 def update_cpu_sankey(stats):
     """Publish Memory.stats.cpu.sankey (closed window, per-tick averages) as Sankey paths.
 
-    Paths: screeps_cpu_path{fund, group, leaf} = CPU/tick
-      fund:  limit | bucket (split in proportion to head.spent vs head.over,
-             limit share = 1 - over/spent).
-      group: group name (roles, managers, operations, memory+instrumentation, other).
-      leaf:  subsystem for managers, "<kind> <room>" for operations, or "<group> (all)"
-             for groups with no breakdown. Node names are unique across columns.
+    Paths: screeps_cpu_path{group, kind, leaf} = CPU/tick
+      group: group name (creeps, operations, managers, memory+instrumentation, other).
+      kind:  "intent 0.2/acao" (fixed game action floor) vs "logica otimizavel" (script logic).
+      leaf:  for intent: action class.method (e.g. "creep.move", "spawn.spawnCreep");
+             for script: subsystem for managers, "<kind> <room>" for operations, or
+             "<group> (script)" for groups without breakdown.
+             Node names are unique across columns.
     Every gauge is cleared per publish so labels that left the window do not linger.
     """
     for gauge in (cpu_path, cpu_sankey_group, cpu_sankey_creeps, cpu_sankey_cpu_per_creep, cpu_sankey_head):
@@ -350,6 +351,7 @@ def update_cpu_sankey(stats):
     if ticks is not None:
         cpu_sankey_head.labels(field="ticks").set(ticks)
 
+    standard_groups = {"operations", "managers", "memory+instrumentation", "other"}
     groups = {}
     for entry in sankey.get("groups", []) if isinstance(sankey.get("groups"), list) else []:
         if not isinstance(entry, (list, tuple)) or len(entry) < 2 or not isinstance(entry[0], str) or not entry[0]:
@@ -358,26 +360,24 @@ def update_cpu_sankey(stats):
         if cpu is None:
             continue
         creeps = _finite_cpu(entry[2]) if len(entry) > 2 else 0.0
-        prev_cpu, prev_creeps = groups.get(entry[0], (0.0, 0.0))
-        groups[entry[0]] = (prev_cpu + cpu, prev_creeps + (creeps or 0.0))
+        grp_name = entry[0] if entry[0] in standard_groups else "creeps"
+        prev_cpu, prev_creeps = groups.get(grp_name, (0.0, 0.0))
+        groups[grp_name] = (prev_cpu + cpu, prev_creeps + (creeps or 0.0))
 
-    taken = {"limit", "bucket"} | set(groups)
+    kind_intent = "intent 0.2/acao"
+    kind_script = "logica otimizavel"
+    cross_column_nodes = set(groups) | {kind_intent, kind_script}
+
     op_leaves = _sankey_leaves(
-        sankey.get("ops"), taken, "other operations", "op",
+        sankey.get("ops"), cross_column_nodes, "other operations", "op",
         lambda e: f"{e[0]} {e[1]}" if len(e) >= 3 and isinstance(e[1], str) and e[1] else str(e[0]))
     mgr_leaves = _sankey_leaves(
-        sankey.get("mgrs"), taken, "other managers", "mgr", lambda e: str(e[0]))
+        sankey.get("mgrs"), cross_column_nodes, "other managers", "mgr", lambda e: str(e[0]))
 
     # operations / managers are groups; if the bot did not publish them, derive them from the leaves
     for name, leaves in (("operations", op_leaves), ("managers", mgr_leaves)):
         if name not in groups and leaves:
             groups[name] = (sum(leaves.values()), 0.0)
-
-    spent = _finite_cpu(head.get("spent"))
-    if not spent:
-        spent = sum(cpu for cpu, _ in groups.values())
-    over = _finite_cpu(head.get("over")) or 0.0
-    bucket_share = min(over / spent, 1.0) if spent else 0.0
 
     for name, (cpu, creeps) in groups.items():
         cpu_sankey_group.labels(group=name).set(cpu)
@@ -385,27 +385,64 @@ def update_cpu_sankey(stats):
         if creeps > 0:
             cpu_sankey_cpu_per_creep.labels(group=name).set(cpu / creeps)
 
+    raw_intents = sankey.get("intents", {})
+    intents_data = {}
+    if isinstance(raw_intents, dict):
+        for grp, act_map in raw_intents.items():
+            if not isinstance(act_map, dict):
+                continue
+            target_grp = grp if grp in standard_groups else "creeps"
+            grp_dict = intents_data.setdefault(target_grp, {})
+            for act, val in act_map.items():
+                act_cpu = _finite_cpu(val)
+                if act_cpu is not None and act_cpu > 0:
+                    grp_dict[str(act)] = grp_dict.get(str(act), 0.0) + act_cpu
+
     for group_name, (cpu, creeps) in groups.items():
         if cpu <= 0:
             continue
-        if group_name == "managers" and mgr_leaves:
-            leaves = mgr_leaves
-        elif group_name == "operations" and op_leaves:
-            leaves = op_leaves
-        else:
-            leaf_name = _unique_node(group_name, taken, "all")
-            taken.add(leaf_name)
-            leaves = {leaf_name: cpu}
 
-        for leaf_name, leaf_cpu in leaves.items():
-            if leaf_cpu <= 0:
-                continue
-            from_bucket = leaf_cpu * bucket_share
-            from_limit = leaf_cpu - from_bucket
-            if from_limit > 0:
-                cpu_path.labels(fund="limit", group=group_name, leaf=leaf_name).set(from_limit)
-            if from_bucket > 0:
-                cpu_path.labels(fund="bucket", group=group_name, leaf=leaf_name).set(from_bucket)
+        raw_group_intents = intents_data.get(group_name, {})
+        valid_intents = {}
+        if isinstance(raw_group_intents, dict):
+            for act, val in raw_group_intents.items():
+                act_cpu = _finite_cpu(val)
+                if act_cpu is not None and act_cpu > 0:
+                    valid_intents[str(act)] = act_cpu
+
+        total_intent = sum(valid_intents.values())
+        if total_intent > cpu:
+            scale = cpu / total_intent
+            valid_intents = {k: v * scale for k, v in valid_intents.items()}
+            total_intent = cpu
+
+        script_cpu = max(0.0, cpu - total_intent)
+
+        # 1. Intent paths
+        for act, act_cpu in valid_intents.items():
+            if act_cpu > 0:
+                leaf_name = _unique_node(act, cross_column_nodes, "intent")
+                cpu_path.labels(group=group_name, kind=kind_intent, leaf=leaf_name).set(act_cpu)
+
+        # 2. Script paths
+        if script_cpu > 0:
+            if group_name == "managers" and mgr_leaves:
+                sum_leaves = sum(mgr_leaves.values())
+                scale = script_cpu / sum_leaves if sum_leaves > 0 else 0.0
+                for leaf_name, leaf_val in mgr_leaves.items():
+                    val = leaf_val * scale
+                    if val > 0:
+                        cpu_path.labels(group=group_name, kind=kind_script, leaf=leaf_name).set(val)
+            elif group_name == "operations" and op_leaves:
+                sum_leaves = sum(op_leaves.values())
+                scale = script_cpu / sum_leaves if sum_leaves > 0 else 0.0
+                for leaf_name, leaf_val in op_leaves.items():
+                    val = leaf_val * scale
+                    if val > 0:
+                        cpu_path.labels(group=group_name, kind=kind_script, leaf=leaf_name).set(val)
+            else:
+                leaf_name = _unique_node(f"{group_name} (script)", cross_column_nodes, "script")
+                cpu_path.labels(group=group_name, kind=kind_script, leaf=leaf_name).set(script_cpu)
 
 
 def update_energy_sankey(stats):
