@@ -114,13 +114,27 @@ jogo; `at` = tick do fechamento. Exemplo: `{at:1005,ticks:5,from:1000,to:1004,he
 |------|---------|
 | `src/utils/energyFlow.js` (novo) | acumuladores por sala (eventos), pares de terminal, delta de reserva, resíduo, fechamento de janela, `status()`. |
 | `src/utils/energyFlowStore.js` (novo) | segmento (formato 0211 em colunas), poll/save/restore. |
-| `src/utils/energyLedger.js` / `energyReport.js` | ganchos de evento já existentes alimentam os acumuladores **(confirmar no scout: pontos exatos de emissão de harvest, deliver, spawn, build, repair, market)**; sem segunda varredura. |
+| `src/utils/energyLedger.js` / `energyReport.js` | ganchos de evento já existentes alimentam os acumuladores (reconciliado com o scout: categorias de `energyLedger.tickCategories()`, harvest e entregas); sem segunda varredura. |
 | `src/utils/terminalOps.js` | registra o par *enviado/chegou* na transferência (id do par; taxa = enviado − chegou). |
 | `src/utils/stats.js` | publica `Memory.stats.economy.{rooms,transfers,head}`. |
 | `src/utils/planStore.js` | pseudo-chave do segmento. |
 | `src/utils/config.js` | `stats.flows.energy.{enabled:true, windowTicks:1000, sampleTicks:10, remotesTopN:6, persist.*}`. |
 | `exporter.py`, `grafana.json` | `screeps_energy_flow` + painel B. |
 | `test/energyFlowCases.js` (novo) | B1–B10. |
+
+### Reconciliação com o scout (B) — tarefa 0.1
+Âncoras conferidas contra `inputs/scout-energy-roi.md` e o código da base:
+
+| Âncora "confirmar no scout" | Resultado |
+|------|------|
+| Gastos (spawn, renew, build, repair, upgrade, torres) | `energyLedger.js:42-53` define categorias; `:202` (`tickCategories(roomName)`) expõe o tick já finalizado por `energyLedger.finalize()`. `energyFlow` consome diretamente essas categorias sem recalcular nem varrer salas (`main.js:520`). |
+| Controllers (upgrade) | `upgrade` de `energyLedger` é a energia consumida em upgrade. O progresso em `energyReport.js:246` mede progresso de GCL/RCL (que pode ser boostado); o Sankey foca no fluxo físico de energia consumida (`dst: controllers`). |
+| Terminal entre salas próprias | `terminalOps.js:1453` (`settleSend`) e `:376` (`record`) registram transferências com `op.kind === "transfer"`. `op.sentAmount` e frete em `transactionEnergy`. Origem lança `to own rooms` (arrived) + `fees` (taxa); destino lança `from own rooms` (arrived); par pareado em `transfers: [[from, to, sent, arrived]]`. |
+| Mercado (compras e vendas) | `terminalOps.js:376` (`record`) registra `kind: "buy"` e `"sell"`. Entram como `bought` (fonte) e `market` (destino) com taxas atribuídas a fees. |
+| Harvest próprio e remoto | `Creep.prototype.harvest` é hookado em `energyLedger.js:153-161`; a produção é `workParts * 2` limitada pelo `source.energy`. Fontes locais alimentam `harvest` da sala própria; remotos (`remoteMiner`/`remoteHauler`) alimentam `remote <targetRoom>` para a sala home. |
+| Reserva e residual | Reserva $R$ é `storage + terminal` (leitura no início e fim da janela de ~1000 ticks). $\Delta R > 0 \implies \text{to reserve} = \Delta R$; $\Delta R < 0 \implies \text{from reserve} = -\Delta R$. Resíduo $U = \text{sources} - \text{sinks} - \Delta R - \text{fees}$, publicado com sinal; Sankey desenha positivo como `dst: unaccounted` e negativo como `src: unaccounted` com magnitude positiva. |
+| Persistência e segmento | `planStore.js` gerencia pseudo-chave `stats.flows.energy.persist.segmentKey` (`_energyFlow`) no mesmo padrão de `energyReportStore.js`. Janelas parciais e último fechamento persistem; lacuna após heap reset aparece como `coverage < 1`. |
+| Plugin Sankey (netsage) | netsage-sankey-panel exige 1 linha por caminho completo (`screeps_energy_path{source, room, sink}` com prefixos únicos `src: ` e `dst: `); nó de sala no meio; divisão proporcional por sala preserva os totais de cada nó sem ciclos. |
 
 ### Fontes e destinos (nós)
 - Fontes: `bought` (compras de energia), `harvest` (minas próprias), `remote

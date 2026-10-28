@@ -27,6 +27,7 @@ const MAX_SEGMENT = 99;
 const MAX_ACTIVE = 10;
 const marketHistory = require("./marketHistoryStore");
 const energyReportStore = require("./energyReportStore");
+const energyFlowStore = require("./energyFlowStore");
 
 // roomName -> { buildings: [...], mincutBoundries: [...] }
 const heap = {};
@@ -145,7 +146,13 @@ function activate() {
     if (energyReportStore.wantsActive()) reportId = segmentId(reportKey);
     energyReportStore.bindSegment(reportId);
     const restoring = reportId !== null && !energyReportStore.resolved();
-    const writing = reportId !== null && !restoring && energyReportStore.writePending();
+    const flowKey = energyFlowStore.segmentKey();
+    let flowId = null;
+    if (energyFlowStore.wantsActive()) flowId = segmentId(flowKey);
+    energyFlowStore.bindSegment(flowId);
+    const flowRestoring = flowId !== null && !energyFlowStore.resolved();
+    const writing = (reportId !== null && !restoring && energyReportStore.writePending()) ||
+                    (flowId !== null && !flowRestoring && energyFlowStore.writePending());
     const limit = writing ? MAX_ACTIVE - 1 : MAX_ACTIVE;
     const ids = [];
     const push = (id) => {
@@ -157,6 +164,7 @@ function activate() {
     const history = marketHistory.activeSegmentIds();
     push(history[0]);
     if (restoring) push(reportId);
+    if (flowRestoring) push(flowId);
     if (!restoring && !writing) history.slice(1).forEach(push);
     const owned = new Set();
     const mine = [];
@@ -166,7 +174,7 @@ function activate() {
     const raw = RawMemory.segments || {};
     const withPlan = [], empty = [];
     for (const rn in map) {
-        if (rn === reportKey || owned.has(rn) || cached(rn)) continue;
+        if (rn === reportKey || rn === flowKey || owned.has(rn) || cached(rn)) continue;
         const id = map[rn];
         const text = raw[id];
         // a segment read this tick without content holds no plan: it only gets a slot nobody else wants.

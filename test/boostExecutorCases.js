@@ -120,6 +120,37 @@ module.exports = function (project, assert) {
             requiredMineral: 150, requiredEnergy: 100, shipments: {}, pending: false };
         lab.store = { LH: 150, energy: 100 };
         assert(ex.claim(creep) === false, "0149 fallback: with boost.enabled false the builder ignores any record and just works");
+
+        // Offline reproduction: realistic live builder (16 WORK, 16 CARRY, 16 MOVE matching E1N45/E1N47)
+        // Shows why live rooms report "no-candidate-builder" 80% of the time, and "buy-not-worth" in the 300-tick window
+        delete Memory.settings.boost.enabled;
+        delete records.lab1;
+        freeLab = true;
+        const liveBody = [].concat(Array(16).fill(WORK), Array(16).fill(CARRY), Array(16).fill(MOVE)).map(part);
+        const liveBuilder = { id: "c_live", name: "builder_live", room, spawning: false, ticksToLive: 1100, body: liveBody,
+            memory: { role: "builder" }, pos: { near: false, isNearTo() { return this.near; } }, moveTo: () => OK };
+        builders = [liveBuilder];
+        // 1. A typical living builder past its first 300 ticks (TTL 1100 < minTtl 1200) is rejected as no-candidate-builder
+        assert(ex.plan(room).reason === "no-candidate-builder",
+            "0149 candidate selection: typical live builder past the initial 300-tick window (TTL 1100 < minTtl 1200) yields no-candidate-builder");
+        // 2. While spawning, ticksToLive is undefined/spawning is true -> no-candidate-builder
+        liveBuilder.spawning = true; liveBuilder.ticksToLive = 1500;
+        assert(ex.plan(room).reason === "no-candidate-builder",
+            "0149 candidate selection: a spawning builder is not yet a candidate");
+        liveBuilder.spawning = false;
+        // 3. Newly spawned in window (TTL 1450 >= 1200), but with 0 stock (like live rooms) and non-paying buy -> rejected by buyFallback
+        liveBuilder.ticksToLive = 1450;
+        room.storage.store.LH = 0;
+        breakeven.buildContext = () => ({ ctx: { delivery: {}, actions: [], costs: { energyUnitValue: 30 } } });
+        policy.worth = () => ({ worth: false, status: "blocked", reason: "insufficient-return" });
+        assert(ex.plan(room).reason === "buy-not-worth:insufficient-return",
+            "0149 candidate selection: fresh live builder in window is candidate but rejected when market buy is not worth");
+        // 4. Once TTL ticks down past minTtl (1199 < 1200), it returns to no-candidate-builder for the remaining 80% of its life
+        liveBuilder.ticksToLive = 1199;
+        assert(ex.plan(room).reason === "no-candidate-builder",
+            "0149 candidate selection: aging below minTtl reverts to no-candidate-builder for the rest of its lifespan");
+        policy.worth = keep.worth;
+        breakeven.buildContext = original.build;
     } finally {
         census.creepsByRole = original.byRole; roomCache.structuresByType = original.byType; market.snapshot = original.snapshot;
         logistics.reserve = original.reserve; logistics.freeLab = original.freeLab; logistics.enabled = original.enabled; logistics.cancel = original.cancel;

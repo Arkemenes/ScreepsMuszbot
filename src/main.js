@@ -2,6 +2,8 @@ let creepLogic = require("./roles");
 const cpuMeter = require("./utils/cpuMeter");
 // ROADMAP 0213 A: exclusive CPU partition for the Grafana Sankey (Memory.stats.cpu.sankey)
 const cpuSankey = require("./utils/cpuSankey");
+// ROADMAP 0213 B: Energy Sankey (Memory.stats.economy)
+const energyFlow = require("./utils/energyFlow");
 const energyLedger = require("./utils/energyLedger");
 let structureLogic = require("./structures");
 const structureIndex = require("./utils/structureIndex");
@@ -517,6 +519,8 @@ module.exports.loop = function () {
             guard("energyLedger", () => energyLedger.finalize());
             // ROADMAP 0154-B: one compact sample per owned room for energyReport()
             guard("energyReport", () => require("./utils/energyReport").observe());
+            // ROADMAP 0213 B: Energy Sankey
+            if (energyFlow.enabled()) guard("stats.energyFlow", () => energyFlow.tick());
             // ROADMAP 0155: one classification per lab and tick for labReport()
             guard("labReport", () => require("./utils/labReport").observe());
             // ROADMAP 0163: terminal cooldown share for terminalReport() (freight comes from terminalOps)

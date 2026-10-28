@@ -8,7 +8,7 @@ não fazem deploy nem consultas à API do Screeps (lead).
 ## Tranche 0 — antes de tudo
 
 - [ ] 0.1 Reconciliar `spec.md`/`plan.md` com os `result.md` do scout (âncoras `file:line` marcadas "confirmar no scout"); status → `ready`/`planned`.
-  - **Tranche A: feita** (`plan.md`, "Reconciliação com o scout (A)"; A1–A8 do `spec.md` ajustados). **B e C pendentes** (scout-energy-roi.md).
+  - **Tranches A e B: feitas** (reconciliação de A e B no `plan.md`). C pendente.
   - verify: revisão do lead
 - [ ] 0.2 Linha 0213 (A/B/C) no `ROADMAP.md` (status `spec`).
   - verify: leitura
@@ -32,25 +32,25 @@ não fazem deploy nem consultas à API do Screeps (lead).
 
 ## Tranche B — energia Sankey
 
-- [ ] B.1 Config `stats.flows.energy.*` (inclui `persist.*`).
+- [x] B.1 Config `stats.flows.energy.*` (inclui `persist.*`).
   - verify: `node --check src/utils/config.js`
-- [ ] B.2 `src/utils/energyFlow.js`: acumuladores por sala (fontes/destinos), ganchos de evento nos pontos de emissão existentes (harvest, deliver, spawn, upgrade, build/repair, market). `(B1, B2, B10)`
+- [x] B.2 `src/utils/energyFlow.js`: acumuladores por sala (fontes/destinos), ganchos de evento nos pontos de emissão existentes (harvest, deliver, spawn, upgrade, build/repair, market). `(B1, B2, B10)`
   - verify: `node --check` · smoke `"0213B source accumulators: …"`, `"0213B sink accumulators: …"`
-- [ ] B.3 Pares de terminal em `terminalOps.js` (id do par, enviado/chegou/taxa). `(B3)`
+- [x] B.3 Pares de terminal em `terminalOps.js` (id do par, enviado/chegou/taxa). `(B3)`
   - verify: smoke `"0213B terminal pairs: …"`
-- [ ] B.4 Delta de reserva, resíduo e fechamento atômico da janela; `Memory.stats.economy`. `(B4–B7)`
+- [x] B.4 Delta de reserva, resíduo e fechamento atômico da janela; `Memory.stats.economy`. `(B4–B7)`
   - verify: smoke `"0213B reserve delta: …"`, `"0213B residual: …"`, `"0213B conservation: …"`, `"0213B paired window: …"`
-- [ ] B.5 `src/utils/energyFlowStore.js` + pseudo-chave no `planStore`; restauração com lacuna como `coverage`. `(B8)`
+- [x] B.5 `src/utils/energyFlowStore.js` + pseudo-chave no `planStore`; restauração com lacuna como `coverage`. `(B8)`
   - verify: `node --check` · smoke `"0213B persist: …"`
-- [ ] B.6 Cardinalidade (remotas top-N + other, rótulos estáveis). `(B9)`
+- [x] B.6 Cardinalidade (remotas top-N + other, rótulos estáveis). `(B9)`
   - verify: smoke `"0213B cardinality: …"`
-- [ ] B.7 `test/energyFlowCases.js` + registro em `test/smoke.js`.
+- [x] B.7 `test/energyFlowCases.js` + registro em `test/smoke.js`.
   - verify: smoke verde, 0 FAIL
-- [ ] B.8 `exporter.py`: `screeps_energy_flow{source,target}`, `screeps_energy_head`, `screeps_energy_transfer{from,to,kind}`. `(B11)`
+- [x] B.8 `exporter.py`: `screeps_energy_path{source,room,sink}`, `screeps_energy_head`, `screeps_energy_transfer{from,to,phase}`. `(B11)`
   - verify: `python -m py_compile exporter.py`
-- [ ] B.9 `grafana.json`: painel Sankey B + linha *enviado → chegou, taxa* + texto do resíduo. Lead aplica no dashboard vivo.
-- [ ] B.10 `npx grunt`; `ROADMAP.md`/`ARCHITECTURE.md` (módulos novos, `stats.economy`, segmento).
-- [ ] B.11 Ao vivo: `unaccounted` pequeno em relação ao fluxo; `coverage >= 0.9` volta em poucos ticks depois do próximo deploy; conferir terminal enviado vs chegou.
+- [x] B.9 `grafana.json`: painel Sankey B ("Energia — de onde vem e para onde vai", netsage-sankey-panel). Lead aplica no dashboard vivo.
+- [ ] B.10 `npx grunt`; `ROADMAP.md`/`ARCHITECTURE.md` (módulos novos, `stats.economy`, segmento) — pelo lead.
+- [ ] B.11 Ao vivo: `unaccounted` pequeno em relação ao fluxo; `coverage >= 0.9` volta em poucos ticks depois do próximo deploy; conferir terminal enviado vs chegou — pelo lead.
 
 ## Tranche C — ROI por atividade
 

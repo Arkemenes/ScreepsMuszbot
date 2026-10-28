@@ -19471,3 +19471,5 @@ require("./cpuBlockCCases")(PROJECT, assert);
 require("./upgraderDemandCases")(PROJECT, assert);
 // ROADMAP 0213 A: CPU Sankey (exclusive attribution, paired window, Memory.stats.cpu.sankey).
 require("./cpuSankeyCases")(PROJECT, assert);
+// ROADMAP 0213 B: Energy Sankey (accumulators, terminal pairs, reserve delta, Memory.stats.economy).
+require("./energyFlowCases")(PROJECT, assert);

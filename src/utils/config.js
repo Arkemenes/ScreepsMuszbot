@@ -1256,6 +1256,18 @@ const defaults = {
                 // post-script (Memory write) estimate
                 instrumentation: ["stats", "stats.cpuSankey", "intentMeter", "energyReport", "labReport", "terminalReport", "memoryCleanup"],
             },
+            energy: {
+                // utils/energyFlow: Memory.stats.economy, ~1000-tick paired window
+                enabled: true,
+                windowTicks: 1000,
+                sampleTicks: 10,
+                remotesTopN: 6,
+                persist: {
+                    enabled: true,
+                    segmentKey: "_energyFlow",
+                    maxBytes: 95000,
+                },
+            },
         },
     },
     rampartGates: {

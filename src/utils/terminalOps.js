@@ -373,7 +373,21 @@ function activeForRoom(roomName) { return activeIds().map(operation).filter((op)
 // market deal keeps which resource actually traded (ROADMAP 0079 follow-up:
 // the dashboard's "Mercado"/"Terminal Network" panels need both).
 // ROADMAP 0163: freight is paid by the terminal that sends or deals (op.sourceRoom)
-function record(op, value, credits, energy, fees = 0) { require("./craftLedger").record(op, value, credits, energy); terminalReport.freight(op.sourceRoom, energy, value); memory().events.push({ tick: Game.time, operationId: op.id, owner: claims.owner(op), room: op.sourceRoom || op.targetRoom, from: op.sourceRoom || null, to: op.targetRoom || null, kind: op.kind, resourceType: op.resourceType, amount: value || 0, credits: credits || 0, transactionEnergy: energy || 0, marketFees: fees }); }
+function record(op, value, credits, energy, fees = 0) {
+    require("./craftLedger").record(op, value, credits, energy);
+    terminalReport.freight(op.sourceRoom, energy, value);
+    memory().events.push({ tick: Game.time, operationId: op.id, owner: claims.owner(op), room: op.sourceRoom || op.targetRoom, from: op.sourceRoom || null, to: op.targetRoom || null, kind: op.kind, resourceType: op.resourceType, amount: value || 0, credits: credits || 0, transactionEnergy: energy || 0, marketFees: fees });
+    const energyFlow = require("./energyFlow");
+    if (energyFlow.enabled()) {
+        if (op.kind === "transfer" && op.resourceType === RESOURCE_ENERGY) {
+            energyFlow.recordTerminal(op.sourceRoom, op.targetRoom, (value || 0) + (energy || 0), value || 0, energy || 0);
+        } else if (op.kind === "buy" && op.resourceType === RESOURCE_ENERGY) {
+            energyFlow.recordBought(op.sourceRoom || op.targetRoom, value || 0);
+        } else if (op.kind === "sell" && op.resourceType === RESOURCE_ENERGY) {
+            energyFlow.recordMarketSale(op.sourceRoom || op.targetRoom, value || 0);
+        }
+    }
+}
 
 function findHauler(roomName) { return census.creepsByRole(roomName, "hauler").find((creep) => !creep.memory.terminalJob && creep.store.getUsedCapacity() === 0); }
 function assign(op, home, direction, from, to, value, resourceType) {
