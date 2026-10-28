@@ -92,7 +92,7 @@ guessing.
 
 **Query sparingly.** `/api/user/memory` is rate-limited (~1440 calls/day per
 token) and the same budget is consumed by `exporter.py`, which feeds the
-Grafana dashboard (one call every `POLL_INTERVAL`=120s, ~720/day). Every call
+Grafana dashboard (one call every `POLL_INTERVAL`=60s, ~1440/day — the user wants 60 s for Grafana; keep it, and prefer the server `/metrics` over the API for live checks). Every call
 an agent makes is taken from the dashboard's budget, and an HTTP 429 blocks
 both for hours. Rules of thumb:
 
