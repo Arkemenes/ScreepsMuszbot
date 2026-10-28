@@ -34,7 +34,7 @@ não fazem deploy nem consultas à API do Screeps (lead).
 
 - [x] B.1 Config `stats.flows.energy.*` (inclui `persist.*`).
   - verify: `node --check src/utils/config.js`
-- [x] B.2 `src/utils/energyFlow.js`: acumuladores por sala (fontes/destinos), ganchos de evento nos pontos de emissão existentes (harvest, deliver, spawn, upgrade, build/repair, market). `(B1, B2, B10)`
+- [x] B.2 `src/utils/energyFlow.js`: acumuladores por sala (fontes/destinos), ganchos de evento e categorias de ledger nos pontos de emissão (harvest, deliver, spawn, upgrade, build/repair, market, towers, link loss, labs, powerSpawn, factory, nuker; suporte a `reserveMode` stock/net). `(B1, B2, B10)`
   - verify: `node --check` · smoke `"0213B source accumulators: …"`, `"0213B sink accumulators: …"`
 - [x] B.3 Pares de terminal em `terminalOps.js` (id do par, enviado/chegou/taxa). `(B3)`
   - verify: smoke `"0213B terminal pairs: …"`
@@ -44,13 +44,15 @@ não fazem deploy nem consultas à API do Screeps (lead).
   - verify: `node --check` · smoke `"0213B persist: …"`
 - [x] B.6 Cardinalidade (remotas top-N + other, rótulos estáveis). `(B9)`
   - verify: smoke `"0213B cardinality: …"`
-- [x] B.7 `test/energyFlowCases.js` + registro em `test/smoke.js`.
+- [x] B.7 `test/energyFlowCases.js` + registro em `test/smoke.js` (inclui testes de hooks automáticos, fluxos conhecidos com resíduo zero e reserveMode net).
   - verify: smoke verde, 0 FAIL
 - [x] B.8 `exporter.py`: `screeps_energy_path{source,room,sink}`, `screeps_energy_head`, `screeps_energy_transfer{from,to,phase}`. `(B11)`
   - verify: `python -m py_compile exporter.py`
 - [x] B.9 `grafana.json`: painel Sankey B ("Energia — de onde vem e para onde vai", netsage-sankey-panel, instant query `sum_over_time/count_over_time` no `$__range`). Lead aplica no dashboard vivo.
 - [ ] B.10 `npx grunt`; `ROADMAP.md`/`ARCHITECTURE.md` (módulos novos, `stats.economy`, segmento) — pelo lead.
 - [ ] B.11 Ao vivo: `unaccounted` pequeno em relação ao fluxo; `coverage >= 0.9` volta em poucos ticks depois do próximo deploy; conferir terminal enviado vs chegou — pelo lead.
+- [x] B.12 Auditoria e paridade de estoques/buffers e colheita: buffer slosh em extensões/spawns/torres/labs/containers/links/factory/power spawn/nuker/dropped/creep carry contabilizado nas bordas da janela como 'to buffers'/'from buffers' sem novos room.find; gancho de Creep.prototype.harvest ignora minerais/depósitos, respeita limite físico do Source (10/tick) e previne dupla contagem por empilhamento de wrappers; conservação com resíduo quase zero. `(B12, B13)`
+  - verify: `node --check src/utils/energyFlow.js` · smoke `"0213E audit: …"`
 
 ## Tranche C — ROI por atividade
 

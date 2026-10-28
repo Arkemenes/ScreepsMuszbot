@@ -457,7 +457,7 @@ module.exports.loop = function () {
                     creepMeter.hit("roles", role, used);
                     creepMeter.hit("creepRooms", workRoom, used);
                     if (operation !== null) creepMeter.hit("operations", operation, used);
-                    if (sankeyOn) cpuSankey.creepDone(role, operation, used);
+                    if (sankeyOn) cpuSankey.creepDone(role, operation, used, workRoom);
                 } else {
                     if (!trafficAllowed) { cpuTier.skip("traffic"); continue; }
                     try {

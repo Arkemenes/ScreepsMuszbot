@@ -39,7 +39,8 @@ module.exports = function (project, assert) {
                 if (c.intents) {
                     for (const act in c.intents) sankey.recordIntent(op !== null ? "operations" : c.role + "s", act, c.intents[act]);
                 }
-                sankey.creepDone(c.role, op, c.cpu);
+                const workRoom = c.room || (c.mem && c.mem.home) || "home";
+                sankey.creepDone(c.role, op, c.cpu, workRoom);
             }
         });
         (spec.modules || []).forEach((m) => meter.record("modules", m[0], m[1]));
@@ -296,6 +297,98 @@ module.exports = function (project, assert) {
             assert(approx(snap.head.spent, 12), "0213A 14-tick window: results are per-tick averages independent of window length");
             const creepsGrp = group(snap, "creeps");
             assert(creepsGrp && approx(creepsGrp[1], 4) && approx(creepsGrp[2], 1), "0213A 14-tick window: group creeps published with per-tick CPU and population");
+        }
+
+        // --- Tranche D parity tests -----------------------------------------------------------
+        // C1: CPU header parity: bucketMax is published (10000)
+        {
+            const r = rig({ windowTicks: 3 });
+            const spec = { script: 10, charged: 10, creeps: [{ role: "hauler", mem: { home: "W1N1" }, cpu: 4 }] };
+            for (let t = 800; t <= 803; t++) tick(r, t, spec);
+            const snap = r.sankey.snapshot();
+            assert(snap && snap.head && snap.head.bucketMax === 10000,
+                "0213D CPU header parity: bucketMax is published (10000)");
+        }
+
+        // C2: CPU per-role view: roles separate with count and cpu/creep, sum of roles equals creeps group CPU
+        {
+            const r = rig({ windowTicks: 3 });
+            const spec = {
+                script: 15, charged: 15,
+                creeps: [
+                    { role: "hauler", mem: { home: "W1N1" }, cpu: 6 },
+                    { role: "upgrader", mem: { home: "W1N1" }, cpu: 3 },
+                    { role: "miner", mem: { home: "W1N1" }, cpu: 2 },
+                ]
+            };
+            for (let t = 810; t <= 813; t++) tick(r, t, spec);
+            const snap = r.sankey.snapshot();
+            assert(snap && Array.isArray(snap.roles), "0213D CPU per-role view: snap.roles exists");
+            const hauler = snap.roles.find((r) => r[0] === "hauler");
+            const upgrader = snap.roles.find((r) => r[0] === "upgrader");
+            const miner = snap.roles.find((r) => r[0] === "miner");
+            const creepsGroup = snap.groups.find((g) => g[0] === "creeps");
+            const rolesSum = snap.roles.reduce((s, r) => s + r[1], 0);
+
+            assert(
+                hauler && approx(hauler[1], 6) && hauler[2] === 1 &&
+                upgrader && approx(upgrader[1], 3) && upgrader[2] === 1 &&
+                miner && approx(miner[1], 2) && miner[2] === 1 &&
+                creepsGroup && approx(rolesSum, creepsGroup[1]),
+                "0213D CPU per-role view: roles separate with count and cpu/creep, sum of roles equals creeps group CPU"
+            );
+        }
+
+        // C3: CPU per-room view: roomPaths published by room, attribution sum equals head.spent
+        {
+            const r = rig({ windowTicks: 3 });
+            const spec = {
+                script: 20, charged: 20,
+                creeps: [
+                    { role: "hauler", mem: { home: "W1N1" }, cpu: 4 },
+                    { role: "upgrader", mem: { home: "W2N2" }, cpu: 3 },
+                    { role: "looter", mem: { targetRoom: "W16N40" }, cpu: 5 },
+                ],
+                modules: [["spawn", 2], ["defense", 1]],
+            };
+            for (let t = 820; t <= 823; t++) tick(r, t, spec);
+            const snap = r.sankey.snapshot();
+            assert(snap && Array.isArray(snap.roomPaths), "0213D CPU per-room view: snap.roomPaths exists");
+            const w1 = snap.roomPaths.find((p) => p[0] === "W1N1" && p[1] === "creeps" && p[2] === "hauler");
+            const w2 = snap.roomPaths.find((p) => p[0] === "W2N2" && p[1] === "creeps" && p[2] === "upgrader");
+            const loot = snap.roomPaths.find((p) => p[0] === "W16N40" && p[1] === "operations" && p[2] === "loot");
+            const mgr = snap.roomPaths.find((p) => p[0] === "managers" && p[1] === "managers" && p[2] === "spawn");
+            const pathsSum = snap.roomPaths.reduce((s, p) => s + p[3], 0);
+
+            assert(
+                w1 && approx(w1[3], 4) &&
+                w2 && approx(w2[3], 3) &&
+                loot && approx(loot[3], 5) &&
+                mgr && approx(mgr[3], 2) &&
+                approx(pathsSum, snap.head.spent),
+                "0213D CPU per-room view: roomPaths published by room, attribution sum equals head.spent"
+            );
+        }
+
+        // C3: Cardinality cap on roomPaths
+        {
+            const r = rig({ windowTicks: 2, topRoomPaths: 3 });
+            const creepsList = [];
+            for (let i = 1; i <= 6; i++) {
+                creepsList.push({ role: "hauler" + i, mem: { home: "R" + i }, cpu: 10 - i });
+            }
+            const spec = { script: 40, charged: 40, creeps: creepsList };
+            for (let t = 830; t <= 832; t++) tick(r, t, spec);
+            const snap = r.sankey.snapshot();
+            const rest = snap.roomPaths.find((p) => p[2] === "other (rest)");
+            const pathsSum = snap.roomPaths.reduce((s, p) => s + p[3], 0);
+
+            assert(
+                snap.roomPaths.length <= 4 &&
+                rest && rest[3] > 0 &&
+                approx(pathsSum, snap.head.spent),
+                "0213D CPU roomPaths cardinality: capped at topRoomPaths with other remainder"
+            );
         }
     } finally {
         global.Game = saved.game; global.Memory = saved.memory;

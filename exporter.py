@@ -56,6 +56,8 @@ collection_repeated = Gauge('screeps_collection_repeated', '1 se a coleta repeti
 
 # --- CPU Sankey (ROADMAP 0213A): Memory.stats.cpu.sankey ---
 cpu_path = Gauge('screeps_cpu_path', 'Caminho do Sankey de CPU (CPU/tick, média da janela)', ['group', 'kind', 'leaf'])
+cpu_role_path = Gauge('screeps_cpu_role_path', 'Caminho do Sankey de CPU por role (CPU/tick, média da janela)', ['role', 'kind', 'leaf'])
+cpu_room_path = Gauge('screeps_cpu_room_path', 'Caminho do Sankey de CPU por sala (CPU/tick, média da janela)', ['room', 'group', 'leaf'])
 cpu_sankey_group = Gauge('screeps_cpu_sankey_group', 'CPU/tick por grupo do Sankey', ['group'])
 cpu_sankey_creeps = Gauge('screeps_cpu_sankey_creeps', 'População média por grupo do Sankey', ['group'])
 cpu_sankey_cpu_per_creep = Gauge('screeps_cpu_sankey_cpu_per_creep', 'CPU/tick por creep em cada grupo com população', ['group'])
@@ -65,6 +67,7 @@ cpu_sankey_head = Gauge('screeps_cpu_sankey_head', 'Cabeçalho do Sankey de CPU 
 energy_path = Gauge('screeps_energy_path', 'Caminho do Sankey de energia (energia/tick, média da janela)', ['source', 'room', 'sink'])
 energy_head = Gauge('screeps_energy_head', 'Cabeçalho da economia de energia (in/reserve/ctrl/ctrlShare/unaccounted/ticks/coverage)', ['field'])
 energy_transfer = Gauge('screeps_energy_transfer', 'Transferências de terminal entre salas próprias (energia/tick)', ['from_room', 'to_room', 'phase'])
+energy_room = Gauge('screeps_energy_room', 'Metadados da sala de economia (hub, rcl)', ['room', 'hub', 'rcl'])
 
 # Fallback for new Memory.stats fields. Named metrics above remain the stable
 # dashboard contract; these families make new scalar fields observable without
@@ -336,17 +339,19 @@ def update_cpu_sankey(stats):
              Node names are unique across columns.
     Every gauge is cleared per publish so labels that left the window do not linger.
     """
-    for gauge in (cpu_path, cpu_sankey_group, cpu_sankey_creeps, cpu_sankey_cpu_per_creep, cpu_sankey_head):
+    for gauge in (cpu_path, cpu_role_path, cpu_room_path, cpu_sankey_group, cpu_sankey_creeps, cpu_sankey_cpu_per_creep, cpu_sankey_head):
         gauge.clear()
     sankey = stats.get("cpu", {}).get("sankey")
     if not isinstance(sankey, dict):
         return
 
     head = sankey.get("head") if isinstance(sankey.get("head"), dict) else {}
-    for field in ("spent", "limit", "over", "bucket", "memEst"):
+    for field in ("spent", "limit", "over", "bucket", "bucketMax", "memEst", "script"):
         value = _finite_cpu(head.get(field))
         if value is not None:
             cpu_sankey_head.labels(field=field).set(value)
+    if "bucketMax" not in head:
+        cpu_sankey_head.labels(field="bucketMax").set(10000.0)
     ticks = _finite_cpu(sankey.get("ticks"))
     if ticks is not None:
         cpu_sankey_head.labels(field="ticks").set(ticks)
@@ -444,6 +449,58 @@ def update_cpu_sankey(stats):
                 leaf_name = _unique_node(f"{group_name} (script)", cross_column_nodes, "script")
                 cpu_path.labels(group=group_name, kind=kind_script, leaf=leaf_name).set(script_cpu)
 
+    # C2: Per-role view: publish screeps_cpu_role_path and per-role population / cpu_per_creep
+    roles_list = sankey.get("roles", [])
+    if isinstance(roles_list, list):
+        for entry in roles_list:
+            if isinstance(entry, (list, tuple)) and len(entry) >= 2:
+                r_name = str(entry[0])
+                r_cpu = _finite_cpu(entry[1]) or 0.0
+                r_creeps = _finite_cpu(entry[2]) if len(entry) > 2 else 0.0
+                cpu_sankey_creeps.labels(group=r_name).set(r_creeps)
+                if r_creeps > 0:
+                    cpu_sankey_cpu_per_creep.labels(group=r_name).set(r_cpu / r_creeps)
+                leaf_name = _unique_node(f"{r_name} (script)", cross_column_nodes, "role")
+                if r_cpu > 0:
+                    cpu_role_path.labels(role=r_name, kind=kind_script, leaf=leaf_name).set(r_cpu)
+
+    for grp_name in ("operations", "managers", "memory+instrumentation", "other"):
+        if grp_name == "managers" and mgr_leaves:
+            mgr_cpu = groups.get("managers", (0.0, 0.0))[0]
+            sum_leaves = sum(mgr_leaves.values())
+            scale = mgr_cpu / sum_leaves if sum_leaves > 0 else 0.0
+            for leaf_name, leaf_val in mgr_leaves.items():
+                val = leaf_val * scale
+                if val > 0:
+                    cpu_role_path.labels(role="managers", kind=kind_script, leaf=leaf_name).set(val)
+        elif grp_name == "operations" and op_leaves:
+            op_cpu = groups.get("operations", (0.0, 0.0))[0]
+            sum_leaves = sum(op_leaves.values())
+            scale = op_cpu / sum_leaves if sum_leaves > 0 else 0.0
+            for leaf_name, leaf_val in op_leaves.items():
+                val = leaf_val * scale
+                if val > 0:
+                    cpu_role_path.labels(role="operations", kind=kind_script, leaf=leaf_name).set(val)
+        elif grp_name in groups:
+            grp_cpu = groups[grp_name][0]
+            if grp_cpu > 0:
+                leaf_name = _unique_node(f"{grp_name} (script)", cross_column_nodes, "script")
+                cpu_role_path.labels(role=grp_name, kind=kind_script, leaf=leaf_name).set(grp_cpu)
+
+    # C3: Per-room view: publish screeps_cpu_room_path
+    room_paths_list = sankey.get("roomPaths", [])
+    if isinstance(room_paths_list, list):
+        for entry in room_paths_list:
+            if isinstance(entry, (list, tuple)) and len(entry) >= 4:
+                r_room = str(entry[0])
+                r_grp = str(entry[1])
+                r_leaf = str(entry[2])
+                r_cpu = _finite_cpu(entry[3])
+                if r_cpu is not None and r_cpu > 0:
+                    node_taken = {r_room, r_grp}
+                    safe_leaf = _unique_node(r_leaf, node_taken, "leaf")
+                    cpu_room_path.labels(room=r_room, group=r_grp, leaf=safe_leaf).set(r_cpu)
+
 
 def update_energy_sankey(stats):
     """Publish Memory.stats.economy (closed window, per-tick averages) as Sankey paths.
@@ -460,14 +517,14 @@ def update_energy_sankey(stats):
 
     Every gauge is cleared per publish so labels that left the window do not linger.
     """
-    for gauge in (energy_path, energy_head, energy_transfer):
+    for gauge in (energy_path, energy_head, energy_transfer, energy_room):
         gauge.clear()
     economy = stats.get("economy")
     if not isinstance(economy, dict):
         return
 
     head = economy.get("head") if isinstance(economy.get("head"), dict) else {}
-    for field in ("in", "reserve", "ctrl", "ctrlShare", "unaccounted"):
+    for field in ("in", "toReserve", "fromReserve", "reserve", "ctrl", "ctrlShare", "unaccounted", "uncertainty", "terminalSent", "terminalArrived", "terminalFee"):
         value = _finite_cpu(head.get(field))
         if value is not None:
             energy_head.labels(field=field).set(value)
@@ -497,6 +554,9 @@ def update_energy_sankey(stats):
         for room_name, room_data in rooms.items():
             if not isinstance(room_data, dict):
                 continue
+            is_hub = "1" if room_data.get("hub") else "0"
+            rcl = str(room_data.get("rcl", 0))
+            energy_room.labels(room=str(room_name), hub=is_hub, rcl=rcl).set(1)
             src_list = room_data.get("src", [])
             dst_list = room_data.get("dst", [])
             sources = {}

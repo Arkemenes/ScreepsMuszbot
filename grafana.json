@@ -9034,7 +9034,7 @@
               ]
             }
           },
-          "description": "Sankey de energia/tick médio sobre o intervalo selecionado no painel ($__range), dividindo o acumulado pelo número de janelas publicadas (screeps_energy_head{field=\"ticks\"}). Janelas do bot de ~1 min (~14 ticks). Esquerda: fontes (src: harvest, remote, bought, from own rooms, from reserve, other); meio: salas próprias (RCL/hub); direita: destinos (dst: controllers, creeps, build+repair, market, to own rooms, to reserve, fees, unaccounted, other). A divisão de fluxo em cada sala é proporcional à composição de entradas e saídas. Fonte: sum_over_time(screeps_energy_path[$__range]) / scalar(count_over_time(screeps_energy_head{field=\"ticks\"}[$__range])) (instant query em tabela).",
+          "description": "Sankey de energia/tick médio sobre o intervalo selecionado no painel ($__range), dividindo o acumulado pelo número de janelas publicadas (screeps_energy_head{field=\"ticks\"}). Janelas do bot de ~1 min (~14 ticks). Esquerda: fontes (src: harvest, remote, bought, from own rooms, from reserve, other); meio: salas próprias (RCL/hub); direita: destinos (dst: controllers, spawn, creeps, towers, build+repair, labs, factory, power spawn, link loss, market, to own rooms, to reserve, fees, unaccounted, other). A divisão de fluxo em cada sala é proporcional à composição de entradas e saídas. Fonte: sum_over_time(screeps_energy_path[$__range]) / scalar(count_over_time(screeps_energy_head{field=\"ticks\"}[$__range])) (instant query em tabela).",
           "id": 363,
           "links": [],
           "title": "Energia — de onde vem e para onde vai",

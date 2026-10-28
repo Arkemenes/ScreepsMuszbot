@@ -156,6 +156,11 @@ A11. Exporter: `"exporter emits screeps_cpu_path{group,kind,leaf}"` e painel San
 
 B1. `"0213B source accumulators: harvest, remote harvest, bought, terminal-in, reserve-out, other are summed per room per window"`.
 B2. `"0213B sink accumulators: controller, creeps by purpose, build+repair, market sale, terminal-out, reserve-in, other"`.
+    Destinos instrumentados por hooks e ledger: `controllers` (upgrades), `spawn` (spawning/renew), `towers` (attack/heal/repair),
+    `build+repair` (construction/repair de creeps), `labs` (boosts de creep: 20 energia/parte), `factory` (commodities),
+    `power spawn` (50 energia/power), `link loss` (3% de perda em transferEnergy), `market` (vendas), `to own rooms` (terminais),
+    `fees` (taxas de terminal), `to reserve` (acúmulo de reserva), `other`.
+    `reserveMode`: `"stock"` (delta de estoque direto) ou `"net"` (atribuição líquida de superávit/déficit, eliminando ruído de buffer slosh).
 B3. `"0213B terminal pairs: sent and arrived are matched by transfer, fee = sent - arrived, each pair counted once at both ends"`
     (sem dupla contagem: a mesma energia aparece como destino "salas próprias" na origem e fonte "de salas próprias" no destino, e a conta global fecha).
 B4. `"0213B reserve delta: storage+terminal stock change over the window is shown as 'to reserve'/'from reserve', never as income or spend"`.
@@ -166,6 +171,8 @@ B8. `"0213B persist: windows survive a heap reset, gap shows as coverage < 1 rat
 B9. `"0213B cardinality: rooms ≤ owned rooms, remotes top-N + other, labels stable"`.
 B10. `"0213B cost: span 'stats.energyFlow' recorded; accumulate-on-event, no per-tick room scan added"`.
 B11. Exporter `screeps_energy_path{source,room,sink}` + painel Sankey B em `grafana.json` (instant query `sum_over_time(screeps_energy_path[$__range]) / scalar(count_over_time(screeps_energy_head{field="ticks"}[$__range]))` em formato de tabela, refletindo a média do intervalo selecionado).
+B12. `"0213E stock accounting: buffer slosh in extensions, spawns, towers, labs, containers, links, factory, power spawn, nuker and ground piles/creep carry is accounted at window boundaries as 'to buffers'/'from buffers' with near-zero residual"`.
+B13. `"0213E harvest audit: Creep.prototype.harvest ignores minerals/deposits, clamps multi-creep harvest to available source energy (up to 10/tick physical cap), and prevents double booking across stacked wrappers"`.
 
 ### Tranche C — ROI por atividade
 

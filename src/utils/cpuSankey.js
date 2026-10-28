@@ -60,12 +60,12 @@ function map() {
 
 function freshWindow() {
     return { ticks: 0, from: null, to: null, spent: 0, limit: 0, over: 0, post: 0, postTicks: 0, instr: 0,
-        roles: map(), ops: map(), mods: map(), intents: map() };
+        roles: map(), ops: map(), mods: map(), intents: map(), roomPaths: map() };
 }
 
 function freshTick(tick, bucket, limit, prelude) {
     return { tick, bucket, limit, prelude: prelude > 0 ? prelude : 0,
-        roleCpu: map(), rolePop: map(), opCpu: map(), opPop: map(), mods: map(), intents: map() };
+        roleCpu: map(), rolePop: map(), opCpu: map(), opPop: map(), mods: map(), intents: map(), roomCpu: map() };
 }
 
 function round(value) {
@@ -120,10 +120,22 @@ function creepStart(role, op) {
     intentMeter.setActiveGroup(op !== null ? "operations" : "creeps");
 }
 
-function creepDone(role, op, used) {
+function creepDone(role, op, used, room) {
     intentMeter.setActiveGroup(null);
-    if (op === null) cur.roleCpu[role] = (cur.roleCpu[role] || 0) + used;
-    else cur.opCpu[op] = (cur.opCpu[op] || 0) + used;
+    if (op === null) {
+        cur.roleCpu[role] = (cur.roleCpu[role] || 0) + used;
+        const r = (typeof room === "string" && room) || "home";
+        const key = r + "||creeps||" + role;
+        cur.roomCpu[key] = (cur.roomCpu[key] || 0) + used;
+    }
+    else {
+        cur.opCpu[op] = (cur.opCpu[op] || 0) + used;
+        const i = op.indexOf(" ");
+        const targetRoom = i !== -1 ? op.slice(i + 1) : "other";
+        const opKind = i !== -1 ? op.slice(0, i) : op;
+        const key = targetRoom + "||operations||" + opKind;
+        cur.roomCpu[key] = (cur.roomCpu[key] || 0) + used;
+    }
 }
 
 function onIntent(group, key) {
@@ -193,6 +205,15 @@ function fold(t, now, bucket, limit) {
     win.over += Math.max(0, spent - t.limit);
     win.post += post;
     win.instr += instrCpu;
+    for (k in t.roomCpu) {
+        win.roomPaths[k] = (win.roomPaths[k] || 0) + t.roomCpu[k];
+    }
+    for (k in t.mods) {
+        if (!instr[k]) {
+            const rKey = "managers||managers||" + k;
+            win.roomPaths[rKey] = (win.roomPaths[rKey] || 0) + t.mods[k];
+        }
+    }
     for (k in t.intents) {
         const src = t.intents[k];
         const dstKey = (k === "operations" || k === "managers" || k === "memory+instrumentation" || k === "other") ? k : "creeps";
@@ -296,13 +317,48 @@ function close(now, bucket) {
             pubIntents[k] = groupMap;
         }
     }
+    const roleEntries = [];
+    for (k in win.roles) {
+        const rCpu = win.roles[k].cpu / n;
+        const rPop = win.roles[k].creeps / n;
+        if (rCpu > 0 || rPop > 0) {
+            roleEntries.push([k, round(rCpu), Math.round(rPop * 100) / 100]);
+        }
+    }
+    roleEntries.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+
+    const roomPathEntries = [];
+    for (k in win.roomPaths) {
+        const parts = k.split("||");
+        const val = win.roomPaths[k] / n;
+        if (val > 0) {
+            roomPathEntries.push({ room: parts[0], group: parts[1], leaf: parts[2], cpu: val });
+        }
+    }
+    if (instrCpu > 0) {
+        roomPathEntries.push({ room: "memory+instrumentation", group: "system", leaf: "memory+instrumentation", cpu: instrCpu });
+    }
+    if (other > 0) {
+        roomPathEntries.push({ room: "other", group: "other", leaf: "other", cpu: other });
+    }
+
+    roomPathEntries.sort((a, b) => b.cpu - a.cpu || (a.room < b.room ? -1 : 1));
+    const topPaths = intCfg("topRoomPaths", 24);
+    const keptPaths = roomPathEntries.slice(0, topPaths);
+    let restPaths = 0;
+    for (let i = topPaths; i < roomPathEntries.length; i++) restPaths += roomPathEntries[i].cpu;
+    const roomPaths = keptPaths.map((p) => [p.room, p.group, p.leaf, round(p.cpu)]);
+    if (restPaths > 0) {
+        roomPaths.push(["other", "other", "other (rest)", round(restPaths)]);
+    }
+
     published = {
         at: now, ticks: n, from: win.from, to: win.to,
         head: {
             spent: round(leaves + other), limit: round(win.limit / n), over: round(win.over / n),
-            bucket, memEst: win.postTicks > 0 ? round(win.post / win.postTicks) : null, memTicks: win.postTicks,
+            bucket, bucketMax: BUCKET_MAX, memEst: win.postTicks > 0 ? round(win.post / win.postTicks) : null, memTicks: win.postTicks,
         },
-        groups, ops, mgrs, intents: pubIntents,
+        groups, roles: roleEntries, ops, mgrs, roomPaths, intents: pubIntents,
     };
     win = freshWindow();
 }

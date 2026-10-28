@@ -1262,6 +1262,9 @@ const defaults = {
                 windowTicks: 14,
                 sampleTicks: 2,
                 remotesTopN: 6,
+                topSinks: 14,
+                // reserveMode: "stock" (instantaneous storage+terminal delta) or "net" (attributed net flow)
+                reserveMode: "stock",
                 persist: {
                     enabled: true,
                     segmentKey: "_energyFlow",
