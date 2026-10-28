@@ -78,6 +78,27 @@ outros).
 - Feche cada orquestração com `report` e marque os workers
   (`used`/`partial`/`discarded`).
 
+## Live game data — prefer Prometheus (decisão do usuário, 2026-10-28)
+
+**Always read live data from the Prometheus on the server first**, whenever the
+value is exported. It is the same data the Grafana dashboard shows, it keeps
+history (no need to poll), and it costs nothing from the Screeps API budget.
+Use the Screeps API (below) only for what the exporter does not publish.
+
+- Server: ssh alias `server-do-lagarto-2` (compose project `~/screeps-server`).
+  `exporter.py` runs in `screeps-server-screeps-exporter-1` (`:9101/metrics`,
+  last snapshot only); Prometheus (`:9090`) scrapes it every 60 s (job
+  `screeps`); Grafana (`:3000`) reads Prometheus.
+- Instant value:
+  `ssh -o BatchMode=yes server-do-lagarto-2 'curl -s "localhost:9090/api/v1/query?query=<promql>"'`
+  (e.g. `screeps_cpu_sankey_head`, `screeps_stat_value{path="cpu.bucket"}`).
+- History (before/after a deploy, trends):
+  `.../api/v1/query_range?query=<promql>&start=<unix>&end=<unix>&step=<s>`.
+- Find a metric: `curl -s localhost:9101/metrics | grep <name>` or
+  `.../api/v1/label/__name__/values`.
+- URL-encode PromQL braces/quotes (`%7B`, `%7D`, `%22`). Read only: never
+  change containers, compose files or Grafana from a "read data" task.
+
 ## Live game data (Screeps API)
 
 The token in `.env` is **read-only** (query only). `tools/screeps-api.js` is a
@@ -92,7 +113,7 @@ guessing.
 
 **Query sparingly.** `/api/user/memory` is rate-limited (~1440 calls/day per
 token) and the same budget is consumed by `exporter.py`, which feeds the
-Grafana dashboard (one call every `POLL_INTERVAL`=60s, ~1440/day — the user wants 60 s for Grafana; keep it, and prefer the server `/metrics` over the API for live checks). Every call
+Grafana dashboard (one call every `POLL_INTERVAL`=60s, ~1440/day — the user wants 60 s for Grafana; keep it; read live data from Prometheus first, see above). Every call
 an agent makes is taken from the dashboard's budget, and an HTTP 429 blocks
 both for hours. Rules of thumb:
 
