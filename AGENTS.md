@@ -27,6 +27,24 @@ Create `specs/features/NNNN-name/` (next free number) and a `ROADMAP.md` row.
 - `npx grunt` — builds `dist/main.js`
 - `ROADMAP.md` / `ARCHITECTURE.md` updated if status or shape changed
 
+## Commit when a feature is done (decisão do usuário, 2026-10-28)
+
+Quando uma funcionalidade termina (definition of done verde e, se o código roda
+no jogo, deploy feito), **o lead commita na hora**, sem esperar pedido. Isto é
+autorização permanente do usuário para commit neste projeto.
+
+- Uma funcionalidade (ou etapa de uma spec) = um commit; mensagem em inglês, no
+  estilo do histórico (`NNNN: o que mudou`), com a linha de co-autoria do harness.
+- Faça `git add` só dos arquivos que a funcionalidade tocou. Nunca use
+  `git add -A`/`.`: outra sessão pode ter arquivos modificados no mesmo checkout
+  (confira `git status`; deixe os dela de fora).
+- Inclua spec/tasks/ROADMAP/ARCHITECTURE da própria funcionalidade no mesmo
+  commit. Se o `ROADMAP.md` tiver linhas de outra sessão, atualize só a sua linha
+  ou comite os outros arquivos e avise.
+- Workers continuam sem commit (ver Orquestração); o lead revisa o diff, roda os
+  checks e commita.
+- Não faça push, tag, release nem PR sem pedido explícito.
+
 ## Hard rules (from the constitution — do not violate)
 
 - One pass over `Game.creeps` per tick → use `utils/census`.
