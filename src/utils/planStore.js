@@ -28,6 +28,7 @@ const MAX_ACTIVE = 10;
 const marketHistory = require("./marketHistoryStore");
 const energyReportStore = require("./energyReportStore");
 const energyFlowStore = require("./energyFlowStore");
+const activityStore = require("./activityStore");
 
 // roomName -> { buildings: [...], mincutBoundries: [...] }
 const heap = {};
@@ -151,8 +152,14 @@ function activate() {
     if (energyFlowStore.wantsActive()) flowId = segmentId(flowKey);
     energyFlowStore.bindSegment(flowId);
     const flowRestoring = flowId !== null && !energyFlowStore.resolved();
+    const roiKey = activityStore.segmentKey();
+    let roiId = null;
+    if (activityStore.wantsActive()) roiId = segmentId(roiKey);
+    activityStore.bindSegment(roiId);
+    const roiRestoring = roiId !== null && !activityStore.resolved();
     const writing = (reportId !== null && !restoring && energyReportStore.writePending()) ||
-                    (flowId !== null && !flowRestoring && energyFlowStore.writePending());
+                    (flowId !== null && !flowRestoring && energyFlowStore.writePending()) ||
+                    (roiId !== null && !roiRestoring && activityStore.writePending());
     const limit = writing ? MAX_ACTIVE - 1 : MAX_ACTIVE;
     const ids = [];
     const push = (id) => {
@@ -165,6 +172,7 @@ function activate() {
     push(history[0]);
     if (restoring) push(reportId);
     if (flowRestoring) push(flowId);
+    if (roiRestoring) push(roiId);
     if (!restoring && !writing) history.slice(1).forEach(push);
     const owned = new Set();
     const mine = [];
@@ -174,7 +182,7 @@ function activate() {
     const raw = RawMemory.segments || {};
     const withPlan = [], empty = [];
     for (const rn in map) {
-        if (rn === reportKey || rn === flowKey || owned.has(rn) || cached(rn)) continue;
+        if (rn === reportKey || rn === flowKey || rn === roiKey || owned.has(rn) || cached(rn)) continue;
         const id = map[rn];
         const text = raw[id];
         // a segment read this tick without content holds no plan: it only gets a slot nobody else wants.

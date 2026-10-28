@@ -19473,3 +19473,5 @@ require("./upgraderDemandCases")(PROJECT, assert);
 require("./cpuSankeyCases")(PROJECT, assert);
 // ROADMAP 0213 B: Energy Sankey (accumulators, terminal pairs, reserve delta, Memory.stats.economy).
 require("./energyFlowCases")(PROJECT, assert);
+// ROADMAP 0213 C: Activity ROI (costs, deliveries, valuation, window/life ROI, Memory.stats.activities).
+require("./activityRoiCases")(PROJECT, assert);

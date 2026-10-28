@@ -7,8 +7,9 @@ não fazem deploy nem consultas à API do Screeps (lead).
 
 ## Tranche 0 — antes de tudo
 
-- [ ] 0.1 Reconciliar `spec.md`/`plan.md` com os `result.md` do scout (âncoras `file:line` marcadas "confirmar no scout"); status → `ready`/`planned`.
-  - **Tranches A e B: feitas** (reconciliação de A e B no `plan.md`). C pendente.
+- [x] 0.1 Reconciliar `spec.md`/`plan.md` com os `result.md` do scout (âncoras `file:line` marcadas "confirmar no scout"); status → `ready`/`planned`.
+  - **Tranches A, B e C: feitas** (reconciliação de A, B e C no `plan.md`).
+  - Reconciliação C: spawn central em `spawning.js:421` com `memory.activityId` via `activity.idForCreep(mem, room.name)` para looter (`loot.room`/`loot.id`), remoteMiner/Hauler (`targetRoom`), helper (`mother`/`targetRoom`), home (`room`/`purpose`); dryRun ignorado. Custos de corpo, renew e boost reutilizam hooks em `energyFlow.js:456,492,339` sem duplo envelopamento. Entregas creditadas em `Creep.prototype.transfer` apenas na sala home com idempotência por creep/tick. Valoração via `market.snapshot()` com unpriced excluído de net. CPU bruto em `main.js:454-460` via `recordCpu`. Persistência em segmento limitado `_activityRoi` via `planStore.js`.
   - verify: revisão do lead
 - [ ] 0.2 Linha 0213 (A/B/C) no `ROADMAP.md` (status `spec`).
   - verify: leitura
@@ -58,19 +59,19 @@ não fazem deploy nem consultas à API do Screeps (lead).
 
 ## Tranche C — ROI por atividade
 
-- [ ] C.1 Config `stats.flows.roi.*`.
+- [x] C.1 Config `stats.flows.roi.*`.
   - verify: `node --check src/utils/config.js`
-- [ ] C.2 `src/utils/activity.js`: registro, `idFor`, abrir/fechar, custos, entregas, valoração, janela e vida. `(C3–C6)`
+- [x] C.2 `src/utils/activity.js`: registro, `idFor`, abrir/fechar, custos, entregas, valoração, janela e vida. `(C3–C6)`
   - verify: `node --check` · smoke `"0213C deliveries: …"`, `"0213C valuation: …"`, `"0213C window and lifetime: …"`
-- [ ] C.3 `memory.activityId` no spawn (loot/remote/helper/home) e custos de spawn/renovação/boost. `(C1, C2)`
+- [x] C.3 `memory.activityId` no spawn (loot/remote/helper/home) e custos de spawn/renovação/boost. `(C1, C2)`
   - verify: `node --check src/rooms/spawning.js` e demais · smoke `"0213C activityId: …"`, `"0213C costs: …"`
-- [ ] C.4 CPU por atividade (bruto; conversão só com `cpuCredits`). `(C5)`
+- [x] C.4 CPU por atividade (bruto; conversão só com `cpuCredits`). `(C5)`
   - verify: smoke `"0213C cpu: …"`
-- [ ] C.5 `src/utils/activityStore.js`: atividades encerradas num segmento limitado + em curso; `planStore`. `(C7, C9)`
+- [x] C.5 `src/utils/activityStore.js`: atividades encerradas num segmento limitado + em curso; `planStore`. `(C7, C9)`
   - verify: smoke `"0213C closed activities: …"`, `"0213C persist: …"`
-- [ ] C.6 Cardinalidade (top-N, slots estáveis, sem label por `activityId`). `(C8)`
+- [x] C.6 Cardinalidade (top-N, slots estáveis, sem label por `activityId`). `(C8)`
   - verify: smoke `"0213C cardinality: …"`
-- [ ] C.7 `test/activityRoiCases.js` + registro em `test/smoke.js`; span `stats.activityRoi`. `(C10)`
+- [x] C.7 `test/activityRoiCases.js` + registro em `test/smoke.js`; span `stats.activityRoi`. `(C10)`
   - verify: smoke verde, 0 FAIL
 - [ ] C.8 `exporter.py`: `screeps_activity_{cost,value,roi,cpu}{slot,kind,room,scope}` (`scope` = window|life). `(C11)`
   - verify: `python -m py_compile exporter.py`

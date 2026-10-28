@@ -4,6 +4,8 @@ const cpuMeter = require("./utils/cpuMeter");
 const cpuSankey = require("./utils/cpuSankey");
 // ROADMAP 0213 B: Energy Sankey (Memory.stats.economy)
 const energyFlow = require("./utils/energyFlow");
+// ROADMAP 0213 C: Activity ROI (Memory.stats.activities)
+const activity = require("./utils/activity");
 const energyLedger = require("./utils/energyLedger");
 let structureLogic = require("./structures");
 const structureIndex = require("./utils/structureIndex");
@@ -458,6 +460,7 @@ module.exports.loop = function () {
                     creepMeter.hit("creepRooms", workRoom, used);
                     if (operation !== null) creepMeter.hit("operations", operation, used);
                     if (sankeyOn) cpuSankey.creepDone(role, operation, used, workRoom);
+                    if (activity.enabled() && creep.memory.activityId) activity.recordCpu(creep.memory.activityId, used);
                 } else {
                     if (!trafficAllowed) { cpuTier.skip("traffic"); continue; }
                     try {
@@ -528,6 +531,8 @@ module.exports.loop = function () {
             guard("energyReport", () => require("./utils/energyReport").observe());
             // ROADMAP 0213 B: Energy Sankey
             if (energyFlow.enabled()) guard("stats.energyFlow", () => energyFlow.tick());
+            // ROADMAP 0213 C: Activity ROI
+            if (activity.enabled()) guard("stats.activityRoi", () => activity.tick());
             // ROADMAP 0155: one classification per lab and tick for labReport()
             guard("labReport", () => require("./utils/labReport").observe());
             // ROADMAP 0163: terminal cooldown share for terminalReport() (freight comes from terminalOps)

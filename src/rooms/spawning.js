@@ -5,6 +5,7 @@ const cpuMeter = require("../utils/cpuMeter");
 const config = require("../utils/config");
 const energyLedger = require("../utils/energyLedger");
 const roomCache = require("../utils/roomCache");
+const activity = require("../utils/activity");
 const { roomNeeds, cacheTicks } = require("./needs");
 
 // Priority order of the non-critical tier: whatever order the roles are
@@ -417,6 +418,10 @@ function spawnAffordable(room, spawns, requests) {
             if (req.critical) break; // blocking: wait for energy, don't skip ahead
         }
         if (!picked) return; // nothing affordable -> stop
+
+        if (picked.memory && !picked.memory.activityId && activity.enabled()) {
+            picked.memory.activityId = activity.idForCreep(picked.memory, room.name);
+        }
 
         const result = spawn.spawnCreep(picked.body, picked.name, {
             memory: picked.memory,

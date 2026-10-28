@@ -187,6 +187,18 @@ Segmento persistido: colunas por sala como na 0211 (`energyFlowStore`).
 | `exporter.py`, `grafana.json` | `screeps_activity_*` + tabela. |
 | `test/activityRoiCases.js` (novo) | C1–C10. |
 
+### Reconciliação com o scout (C) — tarefa 0.1
+Âncoras conferidas contra `inputs/scout-energy-roi.md` e o código da base:
+
+| Âncora "confirmar no scout" | Resultado |
+|------|------|
+| Ponto de spawn e campos de memória por finalidade | Ponto central de spawn: `spawnAffordable` em `src/rooms/spawning.js:421` (`spawn.spawnCreep`). `picked.memory` recebe `memory.activityId` estável gerado por `activity.idForCreep(picked.memory, room.name)` antes do spawn real. Spawns com `dryRun: true` (linha 403) são ignorados. Role looter: `targetRoom: loot.room`, `lootId: loot.id` (`looter.js:371-375`); remotes (`remoteMiner`/`remoteHauler`): `targetRoom: target` (`remoteMiner.js:151`, `remoteHauler.js:181`); helper: `home: target` (sala beneficiária), `mother: room.name` (sala pagadora) (`helper.js:97-100`); finalidades domésticas: `home: room.name, role: type`. |
+| Custos de corpo, renovação e boost | Reaproveitamento do gancho de `spawnCreep` existente em `energyFlow.js:456` para debitar custo do corpo à atividade sem duplicação de wrapper; `renewCreep` (`energyFlow.js:492`) debita renovação; `StructureLab.prototype.boostCreep` (`energyFlow.js:339`) debita minerais + energia por parte boostada. |
+| Entrega em casa | `Creep.prototype.transfer` hookado; entrega creditada apenas quando o destino é estrutura da sala `home` do creep com `activityId` (nunca no saque/pickup ou drop em salas remotas/trânsito). Idempotência por creep e tick (`curTickTransfers`). |
+| Valoração e unpriced | Snapshot de mercado em `src/utils/market.js:371` (`market.snapshot()`). Recursos sem preço no snapshot são adicionados à lista `unpriced` e seu valor é excluído do lucro líquido (`net`), nunca avaliado silenciosamente como 0. |
+| CPU por atividade | CPU bruto medido no laço de creeps existente em `main.js:454-460` (`used = now - lap`) e atribuído por `activity.recordCpu`, sem nova varredura de `Game.creeps`. Conversão para créditos apenas se `stats.flows.roi.cpuCredits` estiver configurado. |
+| Segmento e persistência | `activityStore.js` gerencia segmento limitado (`_activityRoi`) para atividades encerradas (teto `closedMax`, mais antigas descartadas primeiro, nunca as em curso) e em andamento, coordenado via `planStore.js` sob as regras de 10 segmentos ativos/escritos. |
+
 ### Modelo
 ```
 activity = { id, kind: "loot"|"remote"|"helper"|"home:<purpose>", room, home,

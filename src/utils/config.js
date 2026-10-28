@@ -1271,6 +1271,21 @@ const defaults = {
                     maxBytes: 95000,
                 },
             },
+            roi: {
+                // utils/activity: Memory.stats.activities, ROI per activity (loot, remote, helper, home)
+                enabled: true,
+                windowTicks: 14,
+                topRunning: 8,
+                topClosed: 8,
+                closedMax: 40,
+                closeIdleTicks: 300,
+                cpuCredits: null,
+                persist: {
+                    enabled: true,
+                    segmentKey: "_activityRoi",
+                    maxBytes: 95000,
+                },
+            },
         },
     },
     rampartGates: {

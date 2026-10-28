@@ -1,6 +1,6 @@
 # 0213 — Fluxos no Grafana: CPU, energia e ROI por atividade
 
-- **Status:** spec — tranches A e B reconciliadas com o scout (A implementada, B em implementação); C ainda a reconciliar (0.1)
+- **Status:** spec — tranches A, B e C reconciliadas com o scout (A e B implementadas; C implementada bot-side)
 - **Owner:** agente (Alethe worker) · lead integra e faz o deploy
 - **Created:** 2026-10-27
 
@@ -10,7 +10,7 @@
 > Quem escreveu esta spec não conseguiu lê-los; as âncoras abaixo foram conferidas
 > só onde está escrito "verificado", o resto está marcado **(confirmar no scout)**
 > e é reconciliado com esses arquivos na tarefa 0.1, antes de implementar cada tranche.
-> **Tranches A e B: reconciliadas** (tarefa 0.1, A e B) — as âncoras e correções vêm de `inputs/scout-*.md`; ver `plan.md`. C pendente.
+> **Tranches A, B e C: reconciliadas** (tarefa 0.1, A, B e C) — as âncoras e correções vêm de `inputs/scout-*.md`; ver `plan.md`.
 
 
 ## Problem

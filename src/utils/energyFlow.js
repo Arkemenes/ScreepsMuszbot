@@ -23,6 +23,14 @@ const census = require("./census");
 const CFG = "stats.flows.energy.";
 const FLOW_HOOKED = Symbol("energyFlowHook");
 
+let spawnListener = null;
+let renewListener = null;
+let boostListener = null;
+
+function setSpawnListener(fn) { spawnListener = fn; }
+function setRenewListener(fn) { renewListener = fn; }
+function setBoostListener(fn) { boostListener = fn; }
+
 let win = freshWindow();
 let published = null;
 let curTick = -1;
@@ -338,22 +346,26 @@ function installLabHook() {
     if (typeof orig !== "function" || orig[FLOW_HOOKED]) return;
     const wrapped = function (creep, bodyPartsCount) {
         const res = orig.apply(this, arguments);
-        if (res === OK && enabled()) {
+        if (res === OK) {
             try {
                 ensureHookTick();
                 const labKey = this.id || this;
-                if (curTickLabs.has(labKey)) return res;
-                curTickLabs.add(labKey);
+                if (!curTickLabs.has(labKey)) {
+                    curTickLabs.add(labKey);
 
-                let parts = bodyPartsCount;
-                if (parts === undefined && creep && Array.isArray(creep.body)) {
-                    parts = creep.body.length;
-                }
-                const boostPower = typeof LAB_BOOST_ENERGY !== "undefined" ? LAB_BOOST_ENERGY : 20;
-                const cost = (parts > 0 ? parts : 1) * boostPower;
-                const roomName = this.room && this.room.name;
-                if (cost > 0 && roomName) {
-                    recordSink(roomName, "labs", cost);
+                    let parts = bodyPartsCount;
+                    if (parts === undefined && creep && Array.isArray(creep.body)) {
+                        parts = creep.body.length;
+                    }
+                    const boostPower = typeof LAB_BOOST_ENERGY !== "undefined" ? LAB_BOOST_ENERGY : 20;
+                    const cost = (parts > 0 ? parts : 1) * boostPower;
+                    const roomName = this.room && this.room.name;
+                    if (cost > 0 && roomName && enabled()) {
+                        recordSink(roomName, "labs", cost);
+                    }
+                    if (boostListener) {
+                        try { boostListener(this, creep, parts > 0 ? parts : 1, cost); } catch (_) {}
+                    }
                 }
             } catch (_) {}
         }
@@ -456,26 +468,30 @@ function installSpawnHook() {
     const wrapped = function (body, name, opts) {
         const res = orig.apply(this, arguments);
         // dryRun answers OK without spawning anything: no energy is spent
-        if (res === OK && enabled() && !(opts && opts.dryRun)) {
+        if (res === OK && !(opts && opts.dryRun)) {
             try {
                 ensureHookTick();
                 const key = this.id || this.name || this;
-                if (curTickSpawns.has(key)) return res;
-                curTickSpawns.add(key);
+                if (!curTickSpawns.has(key)) {
+                    curTickSpawns.add(key);
 
-                let cost = 0;
-                if (Array.isArray(body)) {
-                    for (let i = 0; i < body.length; i++) {
-                        const part = body[i];
-                        const type = (part && part.type) || part;
-                        const partCost = (typeof BODYPART_COST !== "undefined" && BODYPART_COST[type]) || DEFAULT_BODYPART_COST[type] || 0;
-                        cost += partCost;
+                    let cost = 0;
+                    if (Array.isArray(body)) {
+                        for (let i = 0; i < body.length; i++) {
+                            const part = body[i];
+                            const type = (part && part.type) || part;
+                            const partCost = (typeof BODYPART_COST !== "undefined" && BODYPART_COST[type]) || DEFAULT_BODYPART_COST[type] || 0;
+                            cost += partCost;
+                        }
                     }
-                }
-                const roomName = this.room && this.room.name;
-                if (cost > 0 && roomName) {
+                    const roomName = this.room && this.room.name;
                     const mem = (opts && opts.memory) || {};
-                    recordCreepSpawn(roomName, mem, cost);
+                    if (cost > 0 && roomName && enabled()) {
+                        recordCreepSpawn(roomName, mem, cost);
+                    }
+                    if (spawnListener) {
+                        try { spawnListener(this, body, name, opts, cost); } catch (_) {}
+                    }
                 }
             } catch (_) {}
         }
@@ -491,19 +507,23 @@ function installRenewHook() {
     if (typeof orig !== "function" || orig[FLOW_HOOKED]) return;
     const wrapped = function (target) {
         const res = orig.apply(this, arguments);
-        if (res === OK && enabled() && target) {
+        if (res === OK && target) {
             try {
                 ensureHookTick();
                 const key = (this.id || this.name || this) + ":" + (target.id || target.name || target);
-                if (curTickRenews.has(key)) return res;
-                curTickRenews.add(key);
+                if (!curTickRenews.has(key)) {
+                    curTickRenews.add(key);
 
-                const roomName = this.room && this.room.name;
-                const bodyLen = (target.body && target.body.length) || 1;
-                const spawnPower = typeof CREEP_SPAWN_POWER !== "undefined" ? CREEP_SPAWN_POWER : 1;
-                const cost = Math.ceil(200 / bodyLen / spawnPower);
-                if (cost > 0 && roomName) {
-                    recordCreepSpawn(roomName, target.memory, cost);
+                    const roomName = this.room && this.room.name;
+                    const bodyLen = (target.body && target.body.length) || 1;
+                    const spawnPower = typeof CREEP_SPAWN_POWER !== "undefined" ? CREEP_SPAWN_POWER : 1;
+                    const cost = Math.ceil(200 / bodyLen / spawnPower);
+                    if (cost > 0 && roomName && enabled()) {
+                        recordCreepSpawn(roomName, target.memory, cost);
+                    }
+                    if (renewListener) {
+                        try { renewListener(this, target, cost); } catch (_) {}
+                    }
                 }
             } catch (_) {}
         }
@@ -978,6 +998,10 @@ module.exports = {
     installNukerHook,
     installSpawnHook,
     installRenewHook,
+    FLOW_HOOKED,
+    setSpawnListener,
+    setRenewListener,
+    setBoostListener,
     recordCreepSpawn,
     destinationOfCreep,
     getReserve,

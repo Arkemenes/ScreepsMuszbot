@@ -18,6 +18,7 @@ const roomStorage = require("./roomStorage");
 const labReport = require("./labReport");
 const cpuSankey = require("./cpuSankey");
 const energyFlow = require("./energyFlow");
+const activity = require("./activity");
 
 // ROADMAP 0213 A: the last closed CPU Sankey window hangs on cpu.sankey like the meter window on
 // cpu.meter; `previous` (what Memory already holds) bridges a global reset. Flag off: nothing.
@@ -34,6 +35,14 @@ function hangEconomy(stats, previous) {
     if (!energyFlow.enabled()) { delete stats.economy; energyFlow.reset(); return; }
     const closed = energyFlow.snapshot() || previous;
     if (closed && stats.economy !== closed) stats.economy = closed;
+}
+
+// ROADMAP 0213 C: the last closed activities snapshot hangs on activities;
+// `previous` (what Memory already holds) bridges a global reset. Flag off: nothing.
+function hangActivities(stats, previous) {
+    if (!activity.enabled()) { delete stats.activities; activity.reset(); return; }
+    const closed = activity.snapshot() || previous;
+    if (closed && stats.activities !== closed) stats.activities = closed;
 }
 
 // ROADMAP 0162: the bucket band of this tick (bandLevel 0 critical .. 3 full, for Grafana)
@@ -197,6 +206,7 @@ function exportStats() {
             if (fresh && Memory.stats.cpu.meter !== fresh) Memory.stats.cpu.meter = fresh;
             hangSankey(Memory.stats.cpu, Memory.stats.cpu.sankey);
             hangEconomy(Memory.stats, Memory.stats.economy);
+            hangActivities(Memory.stats, Memory.stats.activities);
         }
         return;
     }
@@ -208,6 +218,7 @@ function exportStats() {
     const previousMeter = Memory.stats && Memory.stats.cpu && Memory.stats.cpu.meter;
     const previousSankey = Memory.stats && Memory.stats.cpu && Memory.stats.cpu.sankey;
     const previousEconomy = Memory.stats && Memory.stats.economy;
+    const previousActivities = Memory.stats && Memory.stats.activities;
     const previousNetwork = Memory.stats && Memory.stats.terminalNetwork;
     const previousMarket = Memory.stats && Memory.stats.market && Memory.stats.market.transactions;
 
@@ -383,6 +394,7 @@ function exportStats() {
     if (meter) Memory.stats.cpu.meter = meter;
     hangSankey(Memory.stats.cpu, previousSankey);
     hangEconomy(Memory.stats, previousEconomy);
+    hangActivities(Memory.stats, previousActivities);
     // ROADMAP 0147/0156: decision-cache probes - share of calls that repeated the previous inputs
     const probes = cpuMeter.span("stats.probes", () => require("./probe").snapshot());
     if (probes.names.length) Memory.stats.cpu.probes = Object.fromEntries(probes.names.map((p) => [p.name, { rate: p.rate, calls: p.calls }]));
