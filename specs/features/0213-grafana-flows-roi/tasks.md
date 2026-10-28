@@ -26,6 +26,7 @@ não fazem deploy nem consultas à API do Screeps (lead).
 - [x] A.5 `exporter.py`: `screeps_cpu_path{group,kind,leaf}` (intent 0.2/acao vs logica otimizavel, grupo unificado `creeps`) (+ cabeçalho `screeps_cpu_sankey_head`). `(A11)`
   - verify: `python -m py_compile exporter.py` · lead confere `/metrics`
 - [x] A.6 `grafana.json`: painel Sankey A ("CPU — para onde vai", instant query `sum_over_time/count_over_time` no `$__range` → colunas group, kind, leaf, value; descrição atualizada; header panel 361 mantido). Lead aplica no dashboard vivo.
+  - [x] A.6.1 Paridade CPU (P2/P3): Header com spent/limit (361), memEst (364), over (365), bucket/10000 (366); Sankeys por role (367) e por sala (368); tabela de roles e grupos com CPU/tick, creeps e CPU/creep (362). Médias de $__range em todos os painéis.
   - verify: JSON válido · painel renderiza no Grafana vivo
 - [ ] A.7 `npx grunt`; `ROADMAP.md` 0213A → done; `ARCHITECTURE.md` (chave `stats.cpu.sankey`).
 - [ ] A.8 Ao vivo (uma consulta, `node tools/screeps-api.js memory stats.cpu.sankey`): soma das folhas = gasto; `spent` próximo do medidor existente; custo do span `stats.cpuSankey` pequeno.
@@ -49,6 +50,7 @@ não fazem deploy nem consultas à API do Screeps (lead).
 - [x] B.8 `exporter.py`: `screeps_energy_path{source,room,sink}`, `screeps_energy_head`, `screeps_energy_transfer{from,to,phase}`. `(B11)`
   - verify: `python -m py_compile exporter.py`
 - [x] B.9 `grafana.json`: painel Sankey B ("Energia — de onde vem e para onde vai", netsage-sankey-panel, instant query `sum_over_time/count_over_time` no `$__range`). Lead aplica no dashboard vivo.
+  - [x] B.9.1 Paridade Energia (P1/P4): Header com in (369), net reserve (370), ctrl/ctrlShare (371), resíduo/incerteza (372), terminal (373); Sankey B (363) com rótulos de sala "W7N41 · hub" / "W9N43 · RCL7" via join PromQL label_join/group_left. Médias de $__range em todos os painéis.
 - [ ] B.10 `npx grunt`; `ROADMAP.md`/`ARCHITECTURE.md` (módulos novos, `stats.economy`, segmento) — pelo lead.
 - [ ] B.11 Ao vivo: `unaccounted` pequeno em relação ao fluxo; `coverage >= 0.9` volta em poucos ticks depois do próximo deploy; conferir terminal enviado vs chegou — pelo lead.
 - [x] B.12 Auditoria e paridade de estoques/buffers e colheita: buffer slosh em extensões/spawns/torres/labs/containers/links/factory/power spawn/nuker/dropped/creep carry contabilizado nas bordas da janela como 'to buffers'/'from buffers' sem novos room.find; gancho de Creep.prototype.harvest ignora minerais/depósitos, respeita limite físico do Source (10/tick) e previne dupla contagem por empilhamento de wrappers; conservação com resíduo quase zero. `(B12, B13)`

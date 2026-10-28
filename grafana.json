@@ -7635,9 +7635,9 @@
                       "spec": {
                         "editorMode": "code",
                         "expr": "sum_over_time(screeps_cpu_path[$__range]) / scalar(count_over_time(screeps_cpu_sankey_head{field=\"ticks\"}[$__range]))",
-                        "format": "table",
                         "instant": true,
-                        "legendFormat": "__auto"
+                        "legendFormat": "__auto",
+                        "format": "table"
                       },
                       "version": "v0"
                     },
@@ -7674,10 +7674,10 @@
               ]
             }
           },
-          "description": "Sankey de CPU/tick médio sobre o intervalo selecionado no painel ($__range), dividindo o acumulado pelo número de janelas publicadas (screeps_cpu_sankey_head{field=\"ticks\"}). Janelas do bot de ~1 min (~14 ticks). Esquerda: grupos (creeps unificando todas as roles, operations, managers, memory+instrumentation, other); meio: custo de intent (fixo 0.2/ação de jogo, piso redutível apenas com menos creeps/ações) vs lógica de script otimizável; direita: detalhe de ações (creep.move, etc.) e folhas de subsistemas/operações. Fonte: sum_over_time(screeps_cpu_path[$__range]) / scalar(count_over_time(screeps_cpu_sankey_head{field=\"ticks\"}[$__range])) (instant query em tabela).",
+          "description": "Sankey de CPU/tick médio sobre o intervalo selecionado no painel ($__range), dividindo o acumulado pelo número de janelas publicadas (screeps_cpu_sankey_head{field=\"ticks\"}). Janelas do bot de ~1 min (~14 ticks). Esquerda: grupos (creeps unificando todas as roles, operations, managers, memory+instrumentation, other); meio: custo de intent (fixo 0.2/ação de jogo, piso redutível apenas com menos creeps/ações) vs lógica de script otimizável; direita: detalhe de ações (creep.move, etc.) e folhas de subsistemas/operações. Visualização: média sobre o intervalo selecionado.",
           "id": 360,
           "links": [],
-          "title": "CPU — para onde vai",
+          "title": "CPU — para onde vai (grupos)",
           "vizConfig": {
             "group": "netsage-sankey-panel",
             "kind": "VizConfig",
@@ -7720,7 +7720,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "screeps_cpu_sankey_head{field=\"spent\"}",
+                        "expr": "avg_over_time(screeps_cpu_sankey_head{field=\"spent\"}[$__range])",
                         "instant": true,
                         "legendFormat": "gasto (spent)"
                       },
@@ -7741,7 +7741,7 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "screeps_cpu_sankey_head{field=\"limit\"}",
+                        "expr": "avg_over_time(screeps_cpu_sankey_head{field=\"limit\"}[$__range])",
                         "instant": true,
                         "legendFormat": "limite"
                       },
@@ -7749,100 +7749,16 @@
                     },
                     "refId": "B"
                   }
-                },
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "${DS_PROMETHEUS}"
-                      },
-                      "group": "prometheus",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "expr": "screeps_cpu_sankey_head{field=\"over\"}",
-                        "instant": true,
-                        "legendFormat": "acima do limite (saque do bucket)"
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "C"
-                  }
-                },
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "${DS_PROMETHEUS}"
-                      },
-                      "group": "prometheus",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "expr": "screeps_cpu_sankey_head{field=\"bucket\"}",
-                        "instant": true,
-                        "legendFormat": "bucket"
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "D"
-                  }
-                },
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "${DS_PROMETHEUS}"
-                      },
-                      "group": "prometheus",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "expr": "screeps_cpu_sankey_head{field=\"memEst\"}",
-                        "instant": true,
-                        "legendFormat": "escrita de Memory (estimada)"
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "E"
-                  }
-                },
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "hidden": false,
-                    "query": {
-                      "datasource": {
-                        "name": "${DS_PROMETHEUS}"
-                      },
-                      "group": "prometheus",
-                      "kind": "DataQuery",
-                      "spec": {
-                        "editorMode": "code",
-                        "expr": "screeps_cpu_sankey_head{field=\"ticks\"}",
-                        "instant": true,
-                        "legendFormat": "ticks da janela"
-                      },
-                      "version": "v0"
-                    },
-                    "refId": "F"
-                  }
                 }
               ],
               "queryOptions": {},
               "transformations": []
             }
           },
-          "description": "Cabeçalho da janela do Sankey de CPU (screeps_cpu_sankey_head{field}): gasto médio/tick, limite, saque do bucket (over = gasto acima do limite) e bucket atual. A escrita de Memory é uma ESTIMATIVA (a serialização real ocorre depois do script e não é observável).",
+          "description": "Gasto médio de CPU e limite por tick no intervalo selecionado ($__range). Visualização: média sobre o intervalo selecionado.",
           "id": 361,
           "links": [],
-          "title": "CPU — janela: gasto / limite / bucket",
+          "title": "CPU — Gasto e Limite",
           "vizConfig": {
             "group": "stat",
             "kind": "VizConfig",
@@ -7864,47 +7780,7 @@
                   },
                   "unit": "none"
                 },
-                "overrides": [
-                  {
-                    "matcher": {
-                      "id": "byName",
-                      "options": "acima do limite (saque do bucket)"
-                    },
-                    "properties": [
-                      {
-                        "id": "color",
-                        "value": {
-                          "fixedColor": "orange",
-                          "mode": "fixed"
-                        }
-                      }
-                    ]
-                  },
-                  {
-                    "matcher": {
-                      "id": "byName",
-                      "options": "bucket"
-                    },
-                    "properties": [
-                      {
-                        "id": "decimals",
-                        "value": 0
-                      }
-                    ]
-                  },
-                  {
-                    "matcher": {
-                      "id": "byName",
-                      "options": "ticks da janela"
-                    },
-                    "properties": [
-                      {
-                        "id": "decimals",
-                        "value": 0
-                      }
-                    ]
-                  }
-                ]
+                "overrides": []
               },
               "options": {
                 "colorMode": "value",
@@ -7947,10 +7823,10 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "screeps_cpu_sankey_group",
-                        "format": "table",
+                        "expr": "sum by (group) (label_replace(sum by (role) (sum_over_time(screeps_cpu_role_path[$__range])) / scalar(count_over_time(screeps_cpu_sankey_head{field=\"ticks\"}[$__range])), \"group\", \"$1\", \"role\", \"(.*)\")) or sum by (group) (avg_over_time(screeps_cpu_sankey_group[$__range]))",
                         "instant": true,
-                        "legendFormat": "__auto"
+                        "legendFormat": "__auto",
+                        "format": "table"
                       },
                       "version": "v0"
                     },
@@ -7969,10 +7845,10 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "screeps_cpu_sankey_creeps",
-                        "format": "table",
+                        "expr": "sum by (group) (avg_over_time(screeps_cpu_sankey_creeps[$__range]))",
                         "instant": true,
-                        "legendFormat": "__auto"
+                        "legendFormat": "__auto",
+                        "format": "table"
                       },
                       "version": "v0"
                     },
@@ -7991,10 +7867,10 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "screeps_cpu_sankey_cpu_per_creep",
-                        "format": "table",
+                        "expr": "sum by (group) (avg_over_time(screeps_cpu_sankey_cpu_per_creep[$__range]))",
                         "instant": true,
-                        "legendFormat": "__auto"
+                        "legendFormat": "__auto",
+                        "format": "table"
                       },
                       "version": "v0"
                     },
@@ -8015,22 +7891,28 @@
                   }
                 },
                 {
-                  "group": "filterFieldsByName",
-                  "kind": "Transformation",
-                  "spec": {
-                    "options": {
-                      "include": {
-                        "pattern": "^(group|Value #[ABC])$"
-                      }
-                    }
-                  }
-                },
-                {
                   "group": "organize",
                   "kind": "Transformation",
                   "spec": {
                     "options": {
-                      "excludeByName": {},
+                      "excludeByName": {
+                        "Time": true,
+                        "Time #A": true,
+                        "Time #B": true,
+                        "Time #C": true,
+                        "__name__": true,
+                        "__name__ #A": true,
+                        "__name__ #B": true,
+                        "__name__ #C": true,
+                        "instance": true,
+                        "instance #A": true,
+                        "instance #B": true,
+                        "instance #C": true,
+                        "job": true,
+                        "job #A": true,
+                        "job #B": true,
+                        "job #C": true
+                      },
                       "includeByName": {},
                       "indexByName": {
                         "Value #A": 1,
@@ -8041,8 +7923,7 @@
                       "renameByName": {
                         "Value #A": "CPU/tick",
                         "Value #B": "creeps",
-                        "Value #C": "CPU/creep",
-                        "group": "grupo"
+                        "Value #C": "CPU/creep"
                       }
                     }
                   }
@@ -8052,6 +7933,7 @@
                   "kind": "Transformation",
                   "spec": {
                     "options": {
+                      "fields": {},
                       "sort": [
                         {
                           "desc": true,
@@ -8064,10 +7946,10 @@
               ]
             }
           },
-          "description": "Grupos do Sankey de CPU: CPU/tick, população média de creeps e CPU por creep (screeps_cpu_sankey_group / _creeps / _cpu_per_creep). Grupos que não são roles (operations, managers, ...) têm 0 creeps e não têm CPU/creep.",
+          "description": "Detalhamento de CPU/tick, população média de creeps e CPU por creep por role e por grupo estrutural sobre o intervalo selecionado ($__range). Roles com creeps mostram população e CPU/creep; grupos estruturais (managers, operations, ...) mostram CPU total. Visualização: média sobre o intervalo selecionado.",
           "id": 362,
           "links": [],
-          "title": "CPU — grupos: creeps e CPU por creep",
+          "title": "CPU — roles e grupos: creeps e CPU por creep",
           "vizConfig": {
             "group": "table",
             "kind": "VizConfig",
@@ -8994,10 +8876,380 @@
                       "kind": "DataQuery",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum_over_time(screeps_energy_path[$__range]) / scalar(count_over_time(screeps_energy_head{field=\"ticks\"}[$__range]))",
-                        "format": "table",
+                        "expr": "(sum_over_time(screeps_energy_path[$__range]) / scalar(count_over_time(screeps_energy_head{field=\"ticks\"}[$__range]))) * on(room) group_left(room_label) (label_replace(screeps_energy_room{hub=\"1\"}, \"room_label\", \"$1 · hub\", \"room\", \"(.*)\") or label_join(label_replace(screeps_energy_room{hub=\"0\"}, \"rcl_tag\", \"RCL$1\", \"rcl\", \"(.*)\"), \"room_label\", \" · \", \"room\", \"rcl_tag\"))",
                         "instant": true,
-                        "legendFormat": "__auto"
+                        "legendFormat": "__auto",
+                        "format": "table"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": [
+                {
+                  "group": "organize",
+                  "kind": "Transformation",
+                  "spec": {
+                    "options": {
+                      "excludeByName": {
+                        "Time": true,
+                        "__name__": true,
+                        "instance": true,
+                        "job": true,
+                        "room": true
+                      },
+                      "includeByName": {},
+                      "indexByName": {
+                        "Value": 3,
+                        "room_label": 1,
+                        "sink": 2,
+                        "source": 0
+                      },
+                      "renameByName": {
+                        "Value": "value"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "description": "Sankey de energia/tick médio sobre o intervalo selecionado no painel ($__range), dividindo o acumulado pelo número de janelas publicadas (screeps_energy_head{field=\"ticks\"}). Janelas do bot de ~1 min (~14 ticks). Esquerda: fontes (src: harvest, remote, bought, from own rooms, from reserve, other); meio: salas próprias com rótulo identificador (ex: W7N41 · hub ou W9N43 · RCL7); direita: destinos (dst: controllers, spawn, creeps, towers, build+repair, labs, factory, power spawn, link loss, market, to own rooms, to reserve, fees, unaccounted, other). A divisão de fluxo em cada sala é proporcional à composição de entradas e saídas. Visualização: média sobre o intervalo selecionado.",
+          "id": 363,
+          "links": [],
+          "title": "Energia — de onde vem e para onde vai",
+          "vizConfig": {
+            "group": "netsage-sankey-panel",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {},
+                "overrides": []
+              },
+              "options": {
+                "color": "blue",
+                "iteration": 7,
+                "labelSize": 12,
+                "monochrome": false,
+                "nodeColor": "grey",
+                "nodePadding": 10,
+                "nodeWidth": 20,
+                "valueField": "value"
+              }
+            },
+            "version": "13.2.1"
+          }
+        }
+      },
+      "panel-364": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "avg_over_time(screeps_cpu_sankey_head{field=\"memEst\"}[$__range])",
+                        "instant": true,
+                        "legendFormat": "escrita Memory (estimada)"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "Estimativa média da fatia de escrita de Memory por tick no intervalo selecionado ($__range). A serialização real ocorre após o script do usuário e é inferida a partir do residual do débito. Visualização: média sobre o intervalo selecionado.",
+          "id": 364,
+          "links": [],
+          "title": "CPU — Escrita de Memory",
+          "vizConfig": {
+            "group": "stat",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "decimals": 2,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "green",
+                        "value": 0
+                      }
+                    ]
+                  },
+                  "unit": "none"
+                },
+                "overrides": []
+              },
+              "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "percentChangeColorMode": "standard",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                },
+                "showPercentChange": false,
+                "textMode": "value_and_name",
+                "wideLayout": true
+              }
+            },
+            "version": "13.2.1"
+          }
+        }
+      },
+      "panel-365": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "avg_over_time(screeps_cpu_sankey_head{field=\"over\"}[$__range])",
+                        "instant": true,
+                        "legendFormat": "acima do limite (CPU/tick)"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "Gasto de CPU acima do limite fixo (= CPU sacada do bucket por tick) no intervalo selecionado ($__range). Visualização: média sobre o intervalo selecionado.",
+          "id": 365,
+          "links": [],
+          "title": "CPU — Acima do Limite (queima do bucket)",
+          "vizConfig": {
+            "group": "stat",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "decimals": 2,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "green",
+                        "value": 0
+                      }
+                    ]
+                  },
+                  "unit": "none"
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "acima do limite (CPU/tick)"
+                    },
+                    "properties": [
+                      {
+                        "id": "color",
+                        "value": {
+                          "fixedColor": "orange",
+                          "mode": "fixed"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "percentChangeColorMode": "standard",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                },
+                "showPercentChange": false,
+                "textMode": "value_and_name",
+                "wideLayout": true
+              }
+            },
+            "version": "13.2.1"
+          }
+        }
+      },
+      "panel-366": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "avg_over_time(screeps_cpu_sankey_head{field=\"bucket\"}[$__range])",
+                        "instant": true,
+                        "legendFormat": "bucket atual"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "avg_over_time(screeps_cpu_sankey_head{field=\"bucketMax\"}[$__range])",
+                        "instant": true,
+                        "legendFormat": "máximo (10000)"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "B"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "Bucket de CPU acumulado e capacidade máxima (10.000) no intervalo selecionado ($__range). Visualização: média sobre o intervalo selecionado.",
+          "id": 366,
+          "links": [],
+          "title": "CPU — Bucket de 10.000",
+          "vizConfig": {
+            "group": "stat",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "decimals": 0,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "green",
+                        "value": 0
+                      }
+                    ]
+                  },
+                  "unit": "none"
+                },
+                "overrides": []
+              },
+              "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "percentChangeColorMode": "standard",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                },
+                "showPercentChange": false,
+                "textMode": "value_and_name",
+                "wideLayout": true
+              }
+            },
+            "version": "13.2.1"
+          }
+        }
+      },
+      "panel-367": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "sum_over_time(screeps_cpu_role_path[$__range]) / scalar(count_over_time(screeps_cpu_sankey_head{field=\"ticks\"}[$__range]))",
+                        "instant": true,
+                        "legendFormat": "__auto",
+                        "format": "table"
                       },
                       "version": "v0"
                     },
@@ -9021,9 +9273,9 @@
                       "includeByName": {},
                       "indexByName": {
                         "Value": 3,
-                        "room": 1,
-                        "sink": 2,
-                        "source": 0
+                        "role": 0,
+                        "kind": 1,
+                        "leaf": 2
                       },
                       "renameByName": {
                         "Value": "value"
@@ -9034,10 +9286,10 @@
               ]
             }
           },
-          "description": "Sankey de energia/tick médio sobre o intervalo selecionado no painel ($__range), dividindo o acumulado pelo número de janelas publicadas (screeps_energy_head{field=\"ticks\"}). Janelas do bot de ~1 min (~14 ticks). Esquerda: fontes (src: harvest, remote, bought, from own rooms, from reserve, other); meio: salas próprias (RCL/hub); direita: destinos (dst: controllers, spawn, creeps, towers, build+repair, labs, factory, power spawn, link loss, market, to own rooms, to reserve, fees, unaccounted, other). A divisão de fluxo em cada sala é proporcional à composição de entradas e saídas. Fonte: sum_over_time(screeps_energy_path[$__range]) / scalar(count_over_time(screeps_energy_head{field=\"ticks\"}[$__range])) (instant query em tabela).",
-          "id": 363,
+          "description": "Sankey de CPU/tick médio por role sobre o intervalo selecionado no painel ($__range), dividindo o acumulado pelo número de janelas publicadas (screeps_cpu_sankey_head{field=\"ticks\"}). Esquerda: roles de creeps (hauler, miner, builder, upgrader, helper, ...) e grupos de infraestrutura; meio: piso de intent vs lógica otimizável; direita: detalhe de ações e subsistemas. Visualização: média sobre o intervalo selecionado.",
+          "id": 367,
           "links": [],
-          "title": "Energia — de onde vem e para onde vai",
+          "title": "CPU — por role",
           "vizConfig": {
             "group": "netsage-sankey-panel",
             "kind": "VizConfig",
@@ -9055,6 +9307,645 @@
                 "nodePadding": 10,
                 "nodeWidth": 20,
                 "valueField": "value"
+              }
+            },
+            "version": "13.2.1"
+          }
+        }
+      },
+      "panel-368": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "sum_over_time(screeps_cpu_room_path[$__range]) / scalar(count_over_time(screeps_cpu_sankey_head{field=\"ticks\"}[$__range]))",
+                        "instant": true,
+                        "legendFormat": "__auto",
+                        "format": "table"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": [
+                {
+                  "group": "organize",
+                  "kind": "Transformation",
+                  "spec": {
+                    "options": {
+                      "excludeByName": {
+                        "Time": true,
+                        "__name__": true,
+                        "instance": true,
+                        "job": true
+                      },
+                      "includeByName": {},
+                      "indexByName": {
+                        "Value": 3,
+                        "room": 0,
+                        "group": 1,
+                        "leaf": 2
+                      },
+                      "renameByName": {
+                        "Value": "value"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "description": "Sankey de CPU/tick médio por sala sobre o intervalo selecionado no painel ($__range), dividindo o acumulado pelo número de janelas publicadas (screeps_cpu_sankey_head{field=\"ticks\"}). Esquerda: sala ou subsistema global; meio: grupo (creeps, managers, system, other); direita: detalhe de subsistema ou ação. Visualização: média sobre o intervalo selecionado.",
+          "id": 368,
+          "links": [],
+          "title": "CPU — por sala",
+          "vizConfig": {
+            "group": "netsage-sankey-panel",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {},
+                "overrides": []
+              },
+              "options": {
+                "color": "blue",
+                "iteration": 7,
+                "labelSize": 12,
+                "monochrome": false,
+                "nodeColor": "grey",
+                "nodePadding": 10,
+                "nodeWidth": 20,
+                "valueField": "value"
+              }
+            },
+            "version": "13.2.1"
+          }
+        }
+      },
+      "panel-369": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "avg_over_time(screeps_energy_head{field=\"in\"}[$__range])",
+                        "instant": true,
+                        "legendFormat": "entrada (in)"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "Média de energia que entrou por tick no intervalo selecionado ($__range). Inclui colheita própria, remotas, compras e transferências de terminal. Visualização: média sobre o intervalo selecionado.",
+          "id": 369,
+          "links": [],
+          "title": "Energia — Entrada (in)",
+          "vizConfig": {
+            "group": "stat",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "decimals": 1,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "blue",
+                        "value": 0
+                      }
+                    ]
+                  },
+                  "unit": "none"
+                },
+                "overrides": []
+              },
+              "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "percentChangeColorMode": "standard",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                },
+                "showPercentChange": false,
+                "textMode": "value_and_name",
+                "wideLayout": true
+              }
+            },
+            "version": "13.2.1"
+          }
+        }
+      },
+      "panel-370": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "avg_over_time(screeps_energy_head{field=\"toReserve\"}[$__range]) - ignoring(field) avg_over_time(screeps_energy_head{field=\"fromReserve\"}[$__range])",
+                        "instant": true,
+                        "legendFormat": "líquido guardado (net)"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "avg_over_time(screeps_energy_head{field=\"toReserve\"}[$__range])",
+                        "instant": true,
+                        "legendFormat": "guardado (toReserve)"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "B"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "avg_over_time(screeps_energy_head{field=\"fromReserve\"}[$__range])",
+                        "instant": true,
+                        "legendFormat": "retirado (fromReserve)"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "C"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "Variação líquida da reserva (guardado menos retirado) e fluxos brutos de/para reserva por tick no intervalo selecionado ($__range). Visualização: média sobre o intervalo selecionado.",
+          "id": 370,
+          "links": [],
+          "title": "Energia — Reserva líquida (set aside)",
+          "vizConfig": {
+            "group": "stat",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "decimals": 1,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "green",
+                        "value": 0
+                      }
+                    ]
+                  },
+                  "unit": "none"
+                },
+                "overrides": []
+              },
+              "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "percentChangeColorMode": "standard",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                },
+                "showPercentChange": false,
+                "textMode": "value_and_name",
+                "wideLayout": true
+              }
+            },
+            "version": "13.2.1"
+          }
+        }
+      },
+      "panel-371": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "avg_over_time(screeps_energy_head{field=\"ctrl\"}[$__range])",
+                        "instant": true,
+                        "legendFormat": "upgrade (ctrl)"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "100 * avg_over_time(screeps_energy_head{field=\"ctrlShare\"}[$__range])",
+                        "instant": true,
+                        "legendFormat": "fatia (% do gasto)"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "B"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "Energia média gasta em upgrade de controladores e fatia percentual do total consumido no intervalo selecionado ($__range). Visualização: média sobre o intervalo selecionado.",
+          "id": 371,
+          "links": [],
+          "title": "Energia — Controladores",
+          "vizConfig": {
+            "group": "stat",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "decimals": 1,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "green",
+                        "value": 0
+                      }
+                    ]
+                  },
+                  "unit": "none"
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "fatia (% do gasto)"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "percent"
+                      },
+                      {
+                        "id": "decimals",
+                        "value": 1
+                      }
+                    ]
+                  }
+                ]
+              },
+              "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "percentChangeColorMode": "standard",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                },
+                "showPercentChange": false,
+                "textMode": "value_and_name",
+                "wideLayout": true
+              }
+            },
+            "version": "13.2.1"
+          }
+        }
+      },
+      "panel-372": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "avg_over_time(screeps_energy_head{field=\"unaccounted\"}[$__range])",
+                        "instant": true,
+                        "legendFormat": "não contabilizado"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "avg_over_time(screeps_energy_head{field=\"uncertainty\"}[$__range])",
+                        "instant": true,
+                        "legendFormat": "incerteza (±)"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "B"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "Resíduo de conservação de energia (não contabilizado) e margem de incerteza por tick no intervalo selecionado ($__range). Visualização: média sobre o intervalo selecionado.",
+          "id": 372,
+          "links": [],
+          "title": "Energia — Resíduo",
+          "vizConfig": {
+            "group": "stat",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "decimals": 1,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "green",
+                        "value": 0
+                      }
+                    ]
+                  },
+                  "unit": "none"
+                },
+                "overrides": []
+              },
+              "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "percentChangeColorMode": "standard",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                },
+                "showPercentChange": false,
+                "textMode": "value_and_name",
+                "wideLayout": true
+              }
+            },
+            "version": "13.2.1"
+          }
+        }
+      },
+      "panel-373": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "avg_over_time(screeps_energy_head{field=\"terminalSent\"}[$__range])",
+                        "instant": true,
+                        "legendFormat": "enviado (sent)"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "avg_over_time(screeps_energy_head{field=\"terminalArrived\"}[$__range])",
+                        "instant": true,
+                        "legendFormat": "chegou (arrived)"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "B"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "avg_over_time(screeps_energy_head{field=\"terminalFee\"}[$__range])",
+                        "instant": true,
+                        "legendFormat": "taxa (fee)"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "C"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "Transferências médias por terminal entre salas próprias (enviado, chegado e taxa) no intervalo selecionado ($__range). Visualização: média sobre o intervalo selecionado.",
+          "id": 373,
+          "links": [],
+          "title": "Energia — Terminal próprio",
+          "vizConfig": {
+            "group": "stat",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "decimals": 1,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "green",
+                        "value": 0
+                      }
+                    ]
+                  },
+                  "unit": "none"
+                },
+                "overrides": []
+              },
+              "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "auto",
+                "percentChangeColorMode": "standard",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                },
+                "showPercentChange": false,
+                "textMode": "value_and_name",
+                "wideLayout": true
               }
             },
             "version": "13.2.1"
@@ -10085,8 +10976,47 @@
                           "name": "panel-361"
                         },
                         "height": 4,
-                        "width": 24,
+                        "width": 6,
                         "x": 0,
+                        "y": 0
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-364"
+                        },
+                        "height": 4,
+                        "width": 6,
+                        "x": 6,
+                        "y": 0
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-365"
+                        },
+                        "height": 4,
+                        "width": 6,
+                        "x": 12,
+                        "y": 0
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-366"
+                        },
+                        "height": 4,
+                        "width": 6,
+                        "x": 18,
                         "y": 0
                       }
                     },
@@ -10097,8 +11027,8 @@
                           "kind": "ElementReference",
                           "name": "panel-360"
                         },
-                        "height": 16,
-                        "width": 16,
+                        "height": 14,
+                        "width": 12,
                         "x": 0,
                         "y": 4
                       }
@@ -10108,12 +11038,103 @@
                       "spec": {
                         "element": {
                           "kind": "ElementReference",
+                          "name": "panel-367"
+                        },
+                        "height": 14,
+                        "width": 12,
+                        "x": 12,
+                        "y": 4
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-368"
+                        },
+                        "height": 14,
+                        "width": 12,
+                        "x": 0,
+                        "y": 18
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
                           "name": "panel-362"
                         },
-                        "height": 16,
-                        "width": 8,
-                        "x": 16,
-                        "y": 4
+                        "height": 14,
+                        "width": 12,
+                        "x": 12,
+                        "y": 18
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-369"
+                        },
+                        "height": 4,
+                        "width": 4,
+                        "x": 0,
+                        "y": 32
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-370"
+                        },
+                        "height": 4,
+                        "width": 5,
+                        "x": 4,
+                        "y": 32
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-371"
+                        },
+                        "height": 4,
+                        "width": 5,
+                        "x": 9,
+                        "y": 32
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-372"
+                        },
+                        "height": 4,
+                        "width": 5,
+                        "x": 14,
+                        "y": 32
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-373"
+                        },
+                        "height": 4,
+                        "width": 5,
+                        "x": 19,
+                        "y": 32
                       }
                     },
                     {
@@ -10126,7 +11147,7 @@
                         "height": 16,
                         "width": 24,
                         "x": 0,
-                        "y": 20
+                        "y": 36
                       }
                     }
                   ]
