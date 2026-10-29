@@ -1079,7 +1079,7 @@ const defaults = {
             // market (ROADMAP 0201): its unfiltered getAllOrders costs 6-19 CPU in one tick,
             // a whole limit's worth - only from the normal band up
             craftPlanner: 2, marketFlip: 2, swingTrade: 2, cpuReport: 2, market: 2,
-            pixel: 3, raiding: 3, layoutPreview: 3, labRefine: 3,
+            pixel: 3, raiding: 3, layoutPreview: 3, labRefine: 3, highwayOps: 2,
         },
         // full band only: existing intervals divided / budgets multiplied by factor
         boost: {
@@ -1215,12 +1215,18 @@ const defaults = {
     },
     // ROADMAP 0212 (utils/highwayIntel, utils/highwayPlanner, rooms/highwayOps):
     // collection of highway resources (power banks and deposits).
-    // Operations default to false; phase 1 is detection & intel only.
+    // Operations default to false; phase 1 is detection & intel; phase 2 is dry-run evaluation.
     highway: {
-        phase: 1,
+        enabled: true,
+        phase: "dryRun",
         maxDistance: 4,
         observeInterval: 20,
         safetyMarginTicks: 100,
+        dryRun: {
+            enabled: true,
+            cadence: 20,
+            topK: 5,
+        },
         intel: {
             enabled: true,
             ttl: 5000,

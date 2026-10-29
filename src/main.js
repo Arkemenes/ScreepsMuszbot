@@ -387,6 +387,8 @@ module.exports.loop = function () {
             );
             // Hydrate and refresh prices before any market consumer evaluates them.
             guard("market", () => utils.market.scan()); // Market owns its 500-bucket gate.
+            // ROADMAP 0212: dry-run evaluation of highway opportunities
+            guard("highwayOps", () => require("./rooms/highwayOps").run());
             // ROADMAP 0210: before terminalOps, so a purchase to cancel (target level reached, flag off,
             // verdict lost) is stopped before terminalOps can accept another deal on it
             guard("powerPurchase", () => require("./utils/powerPurchase").tick());

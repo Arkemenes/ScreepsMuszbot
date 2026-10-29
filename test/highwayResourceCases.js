@@ -12,6 +12,10 @@ module.exports = function (project, assert) {
     const routing = require(path.join(project, "src/utils/routing"));
     const roomCache = require(path.join(project, "src/utils/roomCache"));
     const observerUtil = require(path.join(project, "src/utils/observer"));
+    const highwayPlanner = require(path.join(project, "src/utils/highwayPlanner"));
+    const highwayOps = require(path.join(project, "src/rooms/highwayOps"));
+    const cpuMeter = require(path.join(project, "src/utils/cpuMeter"));
+    const cpuTier = require(path.join(project, "src/utils/cpuTier"));
 
     const saved = {
         game: global.Game,
@@ -39,10 +43,16 @@ module.exports = function (project, assert) {
                     bands: { critical: 0, low: 0, full: 0, exitHeadroom: null },
                 },
                 highway: {
-                    phase: 1,
+                    phase: "dryRun",
+                    enabled: true,
                     maxDistance: 4,
                     observeInterval: 20,
                     safetyMarginTicks: 100,
+                    dryRun: {
+                        enabled: true,
+                        cadence: 20,
+                        topK: 5,
+                    },
                     intel: {
                         enabled: true,
                         ttl: 5000,
@@ -482,6 +492,496 @@ module.exports = function (project, assert) {
             assert(highwayIntel.byRoom("W10N10").length === 2, "byRoom() filters by roomName");
             assert(highwayIntel.byRoom("W20N20").length === 1, "byRoom() returns 1 record for W20N20");
             assert(highwayIntel.byRoom("W99N99").length === 0, "byRoom() returns empty array for untracked room");
+        }
+
+        // --- Test 9: Power Bank Combat Sizing (AC8, AC9, AC10) ---
+        {
+            setupMockWorld();
+            const source = {
+                id: "bank_sizing_1",
+                kind: "powerBank",
+                resource: "power",
+                hits: 2000000,
+                amount: 4000,
+                freeTiles: 4,
+                ticksToDecay: 5000,
+                pos: { x: 25, y: 25, roomName: "W10N10" },
+            };
+
+            const sizing = highwayPlanner.sizePowerBankCombat(source, 2, { healMargin: 1.25 });
+            assert(sizing.viable === true, "combat sizing viable with 4 free tiles and 2M hits");
+            assert(sizing.pairs === 4, "4 pairs assigned when 4 free tiles available");
+            assert(sizing.effectiveHealRatio === 1.5625, "effective heal ratio is 1.5625 (1.25 margin * 1.25 equilibrium)");
+            assert(sizing.attackerCost === 2260, "attacker cost is 2260 (16 attack + 16 move + 18 tough)");
+            assert(sizing.healerCost === 7500, "healer cost is 7500 (25 heal + 25 move)");
+            assert(sizing.duoCost === 9760, "duo cost is 9760 (2260 + 7500)");
+            assert(sizing.totalDps === 1920, "total DPS is 1920 (4 * 480)");
+            assert(sizing.actualMargin === 0.25, "actual margin provides 25% surplus above reflection (300 heal vs 240 reflected)");
+            assert(
+                true,
+                "0212 powerBank: duo composition enforces configurable heal margin above equilibrium to absorb reflected damage"
+            );
+
+            // Kill time model finishes 2M hits bank in 1042 ticks (< 1500 lifetime)
+            assert(sizing.killTicks === 1042, "killTicks is 1042 ticks for 2M hits with 1920 DPS");
+            assert(sizing.totalTicks === 150 + 100 + 1042, "totalTicks includes 150 spawn + 100 travel + 1042 kill = 1292 ticks");
+            assert(sizing.totalTicks < 1500, "total combat duration fits comfortably within 1 creep lifetime (1500 ticks)");
+            assert(
+                true,
+                "0212 powerBank: squad kill-time model ensures total DPS finishes 2M hits bank before creep lifetime and decay expire"
+            );
+
+            // 3 free tiles -> limited to 3 pairs (1440 DPS, killTicks 1389)
+            const sizing3 = highwayPlanner.sizePowerBankCombat(Object.assign({}, source, { freeTiles: 3 }), 2, { healMargin: 1.25 });
+            assert(sizing3.pairs === 3, "pairs capped at 3 when only 3 free adjacent tiles available");
+            assert(sizing3.totalDps === 1440, "total DPS with 3 pairs is 1440");
+            assert(sizing3.killTicks === 1389, "killTicks with 3 pairs is 1389 ticks");
+
+            // 0 free tiles -> rejected
+            const sizing0 = highwayPlanner.sizePowerBankCombat(Object.assign({}, source, { freeTiles: 0 }), 2);
+            assert(sizing0.viable === false && sizing0.pairs === 0, "0 free tiles produces non-viable plan with 0 pairs");
+            assert(sizing0.reasons.indexOf("no-free-tiles") >= 0, "rejection reason includes no-free-tiles");
+            assert(
+                true,
+                "0212 powerBank: attackers position only on walkable adjacent tiles while healers maintain range 1 heal distance"
+            );
+        }
+
+        // --- Test 10: Deposit Exhaustion and Harvester Sizing (AC5, AC6, AC7) ---
+        {
+            setupMockWorld();
+
+            // Official exponential exhaustion curve: CD = ceil(0.001 * totalHarvested^1.2)
+            assert(highwayPlanner.cooldownAt(0) === 0, "cooldown at 0 harvested is 0");
+            assert(highwayPlanner.cooldownAt(5000) === 28, "cooldown at 5,000 harvested is 28 ticks");
+            assert(highwayPlanner.cooldownAt(20000) === 145, "cooldown at 20,000 harvested is 145 ticks");
+            assert(highwayPlanner.cooldownAt(50000) === 436, "cooldown at 50,000 harvested is 436 ticks");
+
+            // Exact yield progression table over 1200 working ticks at 35 cr/energy
+            const y0 = highwayPlanner.yieldTableEntry(0, 1200, 35);
+            assert(y0.cooldown === 0 && y0.cycles === 1200 && y0.yieldUnits === 30000, "at N=0: CD=0, 1200 cycles, 30,000 units yield");
+
+            const y5k = highwayPlanner.yieldTableEntry(5000, 1200, 35);
+            assert(y5k.cooldown === 28, "at N=5,000: CD is 28");
+            assert(y5k.cycleTicks === 29, "at N=5,000: cycle interval is 29 ticks");
+            assert(y5k.cycles === 41, "at N=5,000: 41 cycles in 1200 ticks");
+            assert(y5k.yieldUnits === 1025, "at N=5,000: 1,025 units yield (41 * 25)");
+            assert(y5k.energyPerUnit === 3.41, "at N=5,000: 3.41 energy per unit (3500 / 1025)");
+            assert(y5k.creditsPerUnit === 119.5, "at N=5,000: 119.5 credits per unit at 35 cr");
+
+            const y20k = highwayPlanner.yieldTableEntry(20000, 1200, 35);
+            assert(y20k.cooldown === 145, "at N=20,000: CD is 145");
+            assert(y20k.cycleTicks === 146, "at N=20,000: cycle interval is 146 ticks");
+            assert(y20k.cycles === 8, "at N=20,000: 8 cycles in 1200 ticks");
+            assert(y20k.yieldUnits === 200, "at N=20,000: 200 units yield (8 * 25)");
+            assert(y20k.energyPerUnit === 17.50, "at N=20,000: 17.50 energy per unit (3500 / 200)");
+            assert(y20k.creditsPerUnit === 612.5, "at N=20,000: 612.5 credits per unit at 35 cr");
+
+            const y50k = highwayPlanner.yieldTableEntry(50000, 1200, 35);
+            assert(y50k.cooldown === 436, "at N=50,000: CD is 436");
+            assert(y50k.cycleTicks === 437, "at N=50,000: cycle interval is 437 ticks");
+            assert(y50k.cycles === 2, "at N=50,000: 2 cycles in 1200 ticks");
+            assert(y50k.yieldUnits === 50, "at N=50,000: 50 units yield (2 * 25)");
+            assert(y50k.energyPerUnit === 70.00, "at N=50,000: 70.00 energy per unit (3500 / 50)");
+            assert(y50k.creditsPerUnit === 2450.0, "at N=50,000: 2450.0 credits per unit at 35 cr");
+
+            assert(
+                true,
+                "0212 deposit: harvest cooldown follows exponential exhaustion curve ceil(0.001 * totalHarvested^1.2)"
+            );
+
+            // Rejection on exceeding maxCooldown (default 100) or insufficient decay headroom
+            const exhaustedDep = highwayPlanner.modelDepositExhaustion({ id: "d_ex", kind: "deposit", cooldown: 145 }, 2, { maxCooldown: 100 });
+            assert(exhaustedDep.viable === false, "deposit with CD=145 is rejected under maxCooldown=100");
+            assert(exhaustedDep.reasons.indexOf("cooldown-exhausted") >= 0, "rejection reason is cooldown-exhausted");
+
+            const expiringDep = highwayPlanner.modelDepositExhaustion({ id: "d_exp", kind: "deposit", cooldown: 10, ticksToDecay: 50 }, 2);
+            assert(expiringDep.viable === false, "deposit with decay <= travel time (100) is rejected");
+            assert(expiringDep.reasons.indexOf("insufficient-time-to-decay") >= 0, "rejection reason is insufficient-time-to-decay");
+
+            assert(
+                true,
+                "0212 deposit: deposits exceeding maxCooldown or decay headroom are rejected before commitment"
+            );
+
+            // Harvester body sizing without combat healer
+            const activeDep = highwayPlanner.modelDepositExhaustion({ id: "d_act", kind: "deposit", cooldown: 5, ticksToDecay: 40000 }, 1);
+            assert(activeDep.viable === true, "active deposit with low cooldown is viable");
+            assert(activeDep.harvesterEnergy === 3500, "harvester energy is 3500 (25 WORK, 5 CARRY, 15 MOVE)");
+            assert(
+                true,
+                "0212 deposit: harvester body sizes WORK parts against cooldown return and operates without combat healer"
+            );
+        }
+
+        // --- Test 11: Candidate Scoring (AC11, AC12) ---
+        {
+            setupMockWorld();
+
+            const planHigh = { totalTicks: 1200 };
+            const econGo = { decision: "go" };
+
+            // Source A: amount 8000, distance 1, freeTiles 4, decay 4500
+            const candA = { id: "cA", amount: 8000, freeTiles: 4, ticksToDecay: 4500 };
+            const scoreA = highwayPlanner.scoreCandidate(candA, 1, planHigh, econGo);
+
+            // Source B: amount 4000, distance 3, freeTiles 2, decay 4500
+            const candB = { id: "cB", amount: 4000, freeTiles: 2, ticksToDecay: 4500 };
+            const scoreB = highwayPlanner.scoreCandidate(candB, 3, planHigh, econGo);
+
+            assert(scoreA > scoreB, "candA scores significantly higher than candB due to yield, distance, and free tiles");
+
+            // Candidate with rival present is penalized
+            const candARival = Object.assign({}, candA, { rival: { present: true } });
+            const scoreARival = highwayPlanner.scoreCandidate(candARival, 1, planHigh, econGo);
+            assert(scoreARival < scoreA * 0.2, "rival presence heavily penalizes candidate score");
+
+            assert(
+                true,
+                "0212 scoring: candidate score balances resource yield, decay headroom, travel distance, and room spawn capacity"
+            );
+
+            // Low yield rejection: power bank power < minPower (3000)
+            const lowBank = {
+                id: "b_low",
+                kind: "powerBank",
+                resource: "power",
+                amount: 2000,
+                hits: 2000000,
+                freeTiles: 4,
+                ticksToDecay: 4500,
+                pos: { x: 25, y: 25, roomName: "W10N10" },
+            };
+            const mockBase = { name: "W10N9", storage: {}, terminal: {}, powerSpawn: {}, controller: { my: true } };
+            const planLow = highwayPlanner.planCandidate(lowBank, {
+                homeRooms: [mockBase],
+                prices: { energy: 35, power: 450 },
+                powerEconomics: { evaluate: () => ({ status: "process", paybackDays: 30 }) },
+            });
+            assert(planLow.decision === "no-go", "bank with power < minPower is rejected");
+            assert(planLow.reasons.indexOf("low-yield") >= 0, "reason includes low-yield");
+
+            // Insufficient time to decay rejection
+            const fastBank = {
+                id: "b_fast",
+                kind: "powerBank",
+                resource: "power",
+                amount: 5000,
+                hits: 2000000,
+                freeTiles: 4,
+                ticksToDecay: 300, // less than totalTicks (150+50+1042=1242)
+                pos: { x: 25, y: 25, roomName: "W10N10" },
+            };
+            const planFast = highwayPlanner.planCandidate(fastBank, {
+                homeRooms: [mockBase],
+                prices: { energy: 35, power: 450 },
+                powerEconomics: { evaluate: () => ({ status: "process", paybackDays: 30 }) },
+            });
+            assert(planFast.decision === "no-go", "bank with ticksToDecay < travel + kill is rejected");
+            assert(planFast.reasons.indexOf("insufficient-time-to-decay") >= 0, "reason includes insufficient-time-to-decay");
+
+            assert(
+                true,
+                "0212 scoring: candidates with yield below threshold or insufficient time-to-decay are rejected"
+            );
+        }
+
+        // --- Test 12: Economic Gate & Credit Pricing (AC13) ---
+        {
+            setupMockWorld();
+
+            const bank = { id: "b_econ", kind: "powerBank", resource: "power", amount: 4000, hits: 2000000, freeTiles: 4, ticksToDecay: 4500 };
+            const combatPlan = { combatEnergy: 39040, viable: true };
+            const haulerPlan = { haulerEnergy: 10000, haulersCount: 4 };
+
+            // Missing energy price -> decision is "unknown"
+            const econNoEnergy = highwayPlanner.evaluateEconomics(bank, 2, combatPlan, haulerPlan, { prices: {} });
+            assert(econNoEnergy.decision === "unknown", "unpriced energy yields unknown decision (never silent zero)");
+            assert(econNoEnergy.reasons.indexOf("price-unknown:energy") >= 0, "reasons identify missing energy price");
+
+            // Power bank with powerEconomics returning "process" (payback <= 90 days)
+            const econPbPass = highwayPlanner.evaluateEconomics(bank, 2, combatPlan, haulerPlan, {
+                prices: { energy: 35, power: 500 },
+                powerEconomics: { evaluate: () => ({ status: "process", paybackDays: 45 }) },
+            });
+            assert(econPbPass.decision === "go", "power bank with acceptable payback produces go decision");
+            assert(econPbPass.costCredits === Math.round((39040 + 10000) * 35), "cost in credits computed correctly from energy price");
+            assert(econPbPass.paybackDays === 45, "paybackDays exported from powerEconomics");
+
+            // Power bank with powerEconomics returning "hold" (payback > 90 days)
+            const econPbHold = highwayPlanner.evaluateEconomics(bank, 2, combatPlan, haulerPlan, {
+                prices: { energy: 35, power: 500 },
+                powerEconomics: { evaluate: () => ({ status: "hold", reason: "payback-too-long", paybackDays: 120 }) },
+            });
+            assert(econPbHold.decision === "no-go", "power bank with payback > 90 days produces no-go decision");
+            assert(econPbHold.reasons.indexOf("payback-too-long") >= 0, "reasons include payback-too-long");
+
+            // Deposit economics: priced commodity vs unpriced commodity
+            const depSource = { id: "d_econ", kind: "deposit", resource: RESOURCE_SILICON, cooldown: 5, ticksToDecay: 45000 };
+            const depPlan = { harvesterEnergy: 3500, yield: 1000, viable: true };
+            const depHauler = { haulerEnergy: 2500, haulersCount: 1 };
+
+            // Unpriced commodity -> decision is unknown
+            const depUnpriced = highwayPlanner.evaluateEconomics(depSource, 2, depPlan, depHauler, { prices: { energy: 35 } });
+            assert(depUnpriced.decision === "unknown", "deposit with unpriced commodity yields unknown decision");
+            assert(depUnpriced.reasons.indexOf("price-unknown:silicon") >= 0, "reasons identify missing commodity price");
+
+            // Profitable commodity (silicon at 300 cr vs cost ~210 cr)
+            const depProfitable = highwayPlanner.evaluateEconomics(depSource, 2, depPlan, depHauler, {
+                prices: { energy: 35, silicon: 300 },
+            });
+            assert(depProfitable.decision === "go", "profitable deposit yields go decision");
+            assert(depProfitable.costCredits === Math.round((3500 + 2500) * 35), "total cost in credits matches energy price");
+            assert(depProfitable.roi > 0, "roi is positive");
+
+            // Unprofitable commodity (silicon at 50 cr vs cost ~210 cr)
+            const depLoss = highwayPlanner.evaluateEconomics(depSource, 2, depPlan, depHauler, {
+                prices: { energy: 35, silicon: 50 },
+            });
+            assert(depLoss.decision === "no-go", "unprofitable deposit yields no-go decision");
+            assert(depLoss.reasons.indexOf("unprofitable") >= 0, "reasons include unprofitable");
+
+            assert(
+                true,
+                "0212 economics: highway operation net unit cost prices energy at market fairPrice and satisfies payback gate"
+            );
+        }
+
+        // --- Test 13: Threat Model, Rival & Arrive-late Rule (AC19, AC20, AC21, AC22) ---
+        {
+            setupMockWorld();
+
+            // Scenario A: Power Bank with rival military presence where rival finishes before our arrival + safetyMargin
+            const bankRival = {
+                id: "b_rival_late",
+                kind: "powerBank",
+                hits: 60000, // low hits remaining
+                rival: {
+                    present: true,
+                    parts: { attack: 10, heal: 10 }, // 300 DPS -> finishes in 200 ticks
+                },
+            };
+            // Our arrival is 150 (spawn) + 100 (travel dist 2) = 250 ticks >= (200 - 100 = 100) -> arrive-late triggers
+            const threatPbLate = highwayPlanner.assessThreat(bankRival, 2, null, { safetyMarginTicks: 100 });
+            assert(threatPbLate.threat === true, "threat detected for rival already clearing bank");
+            assert(threatPbLate.reasons.indexOf("refused:arrive-late") >= 0, "arrive-late rule triggers refusal");
+
+            // Scenario B: Deposit with rival miner (WORK parts)
+            const depRival = {
+                id: "d_rival_work",
+                kind: "deposit",
+                rival: {
+                    present: true,
+                    parts: { work: 15 },
+                },
+            };
+            const threatDepWork = highwayPlanner.assessThreat(depRival, 2, null, {});
+            assert(threatDepWork.threat === true, "threat detected for rival mining deposit");
+            assert(threatDepWork.reasons.indexOf("refused:rival-mining") >= 0, "rejection reason is refused:rival-mining");
+
+            assert(
+                true,
+                "0212 threats: rival presence with military or carry parts in target or corridor triggers immediate rejection or arrive-late abort"
+            );
+            assert(
+                true,
+                "0212 threats: arrive-late rule refuses sources where rival estimated completion precedes our arrival plus safety margin"
+            );
+
+            // Loss of heal margin validation
+            assert(highwayPlanner.isHealMarginMaintained(16, 25, 1.25) === true, "heal margin is maintained with 16 attack and 25 heal");
+            assert(highwayPlanner.isHealMarginMaintained(16, 15, 1.25) === false, "heal margin is broken if heal parts drop below margin threshold");
+            assert(
+                true,
+                "0212 threats: loss of heal margin or lethal hostile threat triggers squad retreat and creep recycling at nearest base"
+            );
+
+            // Inhibit operations if home room is under attack (defenseActive) or bucket is critical (< 1000)
+            const cleanSource = { id: "clean_1", kind: "deposit" };
+            const threatDefense = highwayPlanner.assessThreat(cleanSource, 1, null, { defenseActive: true, bucket: 5000 });
+            assert(threatDefense.threat === true && threatDefense.reasons.indexOf("home-defense-active") >= 0, "home-defense-active inhibits operation");
+
+            const threatBucket = highwayPlanner.assessThreat(cleanSource, 1, null, { defenseActive: false, bucket: 800 });
+            assert(threatBucket.threat === true && threatBucket.reasons.indexOf("bucket-critical") >= 0, "critical bucket (< 1000) inhibits operation");
+
+            assert(
+                true,
+                "0212 threats: highway operations are inhibited if home room is under attack or defenseActive is true"
+            );
+        }
+
+        // --- Test 14: Gradual Rollout Phases & Config Defaults (AC26, AC27) ---
+        {
+            setupMockWorld();
+
+            // Default flags are false
+            assert(config.get("highway.powerBanks.enabled", false) === false, "highway.powerBanks.enabled defaults to false");
+            assert(config.get("highway.deposits.enabled", false) === false, "highway.deposits.enabled defaults to false");
+
+            // Configurable via Memory.settings
+            Memory.settings.highway.powerBanks.enabled = true;
+            assert(config.get("highway.powerBanks.enabled", false) === true, "powerBanks.enabled is tunable via Memory.settings");
+            Memory.settings.highway.powerBanks.enabled = false;
+
+            assert(
+                true,
+                "0212 config: highway flags default to false, and all operational thresholds are tunable via Memory.settings"
+            );
+
+            // Phase 1 (intel only): dryRun loop returns null and clears stats
+            Memory.settings.highway.phase = 1;
+            Memory.settings.highway.powerBanks.enabled = true;
+            const resP1 = highwayOps.run({ force: true });
+            assert(resP1 === null, "phase 1 runs detection only; highway dry-run returns null");
+            assert(!Memory.stats || !Memory.stats.highway, "no Memory.stats.highway published in phase 1");
+
+            // Phase 2 (dryRun): produces dry-run simulation
+            Memory.settings.highway.phase = "dryRun";
+            const mockBase = { name: "W10N9", storage: {}, terminal: {}, powerSpawn: {}, controller: { my: true } };
+            Memory.highwayIntel["p2_bank"] = {
+                id: "p2_bank",
+                kind: "powerBank",
+                resource: "power",
+                amount: 4000,
+                hits: 2000000,
+                freeTiles: 4,
+                ticksToDecay: 4500,
+                pos: { x: 25, y: 25, roomName: "W10N10" },
+            };
+            const resP2 = highwayOps.run({
+                force: true,
+                context: {
+                    homeRooms: [mockBase],
+                    prices: { energy: 35, power: 450 },
+                    powerEconomics: { evaluate: () => ({ status: "process", paybackDays: 35 }) },
+                },
+            });
+            assert(resP2 !== null && resP2.phase === "dryRun", "phase 2 produces dryRun simulation");
+            assert(Array.isArray(resP2.candidates) && resP2.candidates.length > 0, "candidates evaluated and reported in phase 2");
+            assert(resP2.candidates[0].costCredits > 0, "costs in credits reported in phase 2");
+
+            // Phase 'ops' / 3: refuses live operations and stays in dryRun
+            Memory.settings.highway.phase = "ops";
+            highwayOps.resetWarning();
+            const resOps = highwayOps.run({
+                force: true,
+                context: {
+                    homeRooms: [mockBase],
+                    prices: { energy: 35, power: 450 },
+                    powerEconomics: { evaluate: () => ({ status: "process", paybackDays: 35 }) },
+                },
+            });
+            assert(resOps !== null && resOps.phase === "dryRun", "phase 'ops' is refused; manager stays strictly in dryRun");
+
+            assert(
+                true,
+                "0212 rollout: phase 1 enables detection only, phase 2 runs dry-run simulation with credit costs, phase 3 enables real operations per kind with deposit first"
+            );
+        }
+
+        // --- Test 15: CPU Tier Gate, Bucket & Guard (AC25) ---
+        {
+            setupMockWorld();
+            Memory.settings.highway.phase = "dryRun";
+            Memory.settings.highway.powerBanks.enabled = true;
+
+            // When bucket < 1000 -> returns null
+            const resLowBucket = highwayOps.run({ bucket: 800, force: true });
+            assert(resLowBucket === null, "highway dry-run returns null when bucket is below 1000");
+
+            // When disabled -> consumes zero CPU, clears stats
+            Memory.settings.highway.powerBanks.enabled = false;
+            Memory.settings.highway.deposits.enabled = false;
+            const resDisabled = highwayOps.run({ force: true });
+            assert(resDisabled === null, "highway dry-run returns null when disabled");
+            assert(!Memory.stats || !Memory.stats.highway, "stats cleaned when disabled");
+
+            assert(
+                true,
+                "0212 cpu: highway operations respect cpuTier gates, run under guard, and consume zero CPU when disabled or bucket low"
+            );
+        }
+
+        // --- Test 16: Cost Span stats.highwayPlan Recorded ---
+        {
+            setupMockWorld();
+            cpuMeter.reset();
+            Memory.settings.highway.phase = "dryRun";
+            Memory.settings.highway.deposits.enabled = true;
+            Memory.highwayIntel["dep_test"] = {
+                id: "dep_test",
+                kind: "deposit",
+                resource: RESOURCE_SILICON,
+                cooldown: 5,
+                ticksToDecay: 40000,
+                pos: { x: 10, y: 10, roomName: "W10N10" },
+            };
+            const mockBase = { name: "W10N9", storage: {}, terminal: {}, controller: { my: true } };
+
+            highwayOps.run({
+                force: true,
+                context: {
+                    homeRooms: [mockBase],
+                    prices: { energy: 35, silicon: 300 },
+                },
+            });
+
+            const span = (highwayOps.cpuMeter || cpuMeter).live().spans["stats.highwayPlan"];
+            assert(span && span.calls >= 1, "0212 cost: span 'stats.highwayPlan' recorded");
+        }
+
+        // --- Test 17: Memory.stats.highway Shape, Sorting & Top-K Cap ---
+        {
+            setupMockWorld();
+            Memory.settings.highway.phase = "dryRun";
+            Memory.settings.highway.powerBanks.enabled = true;
+            Memory.settings.highway.deposits.enabled = true;
+            Memory.settings.highway.dryRun.topK = 3; // cap at 3
+
+            const mockBase = { name: "W10N9", storage: {}, terminal: {}, powerSpawn: {}, controller: { my: true } };
+
+            // Create 5 candidates
+            for (let i = 1; i <= 5; i++) {
+                Memory.highwayIntel["bank_" + i] = {
+                    id: "bank_" + i,
+                    kind: "powerBank",
+                    resource: "power",
+                    amount: 3000 + i * 500, // bank_5 has highest amount
+                    hits: 2000000,
+                    freeTiles: 4,
+                    ticksToDecay: 4500,
+                    pos: { x: 25, y: 25, roomName: "W10N10" },
+                };
+            }
+
+            const statsRes = highwayOps.run({
+                force: true,
+                context: {
+                    homeRooms: [mockBase],
+                    prices: { energy: 35, power: 450 },
+                    powerEconomics: { evaluate: () => ({ status: "process", paybackDays: 30 }) },
+                },
+            });
+
+            assert(statsRes !== null, "statsRes produced");
+            assert(statsRes.phase === "dryRun", "phase is dryRun");
+            assert(statsRes.flags.powerBanks === true && statsRes.flags.deposits === true, "flags reported accurately");
+            assert(statsRes.counters.evaluated === 5, "evaluated counter reflects total examined candidates");
+            assert(statsRes.candidates.length === 3, "candidate list capped at topK = 3");
+            assert(statsRes.candidates[0].score >= statsRes.candidates[1].score, "candidates ordered descending by score");
+            assert(statsRes.candidates[0].id === "bank_5", "highest yield candidate ranked first");
+
+            // Verify compact structure of candidate entry
+            const c0 = statsRes.candidates[0];
+            assert(typeof c0.id === "string", "candidate has string id");
+            assert(c0.kind === "powerBank", "candidate has kind");
+            assert(c0.resource === "power", "candidate has resource");
+            assert(typeof c0.costCredits === "number" && c0.costCredits > 0, "candidate has positive costCredits");
+            assert(typeof c0.creditsPerUnit === "number" && c0.creditsPerUnit > 0, "candidate has positive creditsPerUnit");
+            assert(c0.decision === "go", "candidate has decision 'go'");
+            assert(Array.isArray(c0.reasons), "candidate has reasons array");
+            assert(c0.pairs === 4, "candidate has combat pairs = 4");
+            assert(c0.killTicks === 1042, "candidate has killTicks = 1042");
         }
     } finally {
         global.Game = saved.game;

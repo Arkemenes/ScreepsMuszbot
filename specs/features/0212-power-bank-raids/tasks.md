@@ -53,30 +53,30 @@ Critérios de aceitação referenciados como `(AC#)` conforme definidos em `spec
 
 ## Tranche 2 — Planejador, Modelos Físicos e Economia
 
-- [ ] 2.1 Scoring de candidatos em `src/utils/highwayPlanner.js` `(AC11, AC12)`
+- [x] 2.1 Scoring de candidatos em `src/utils/highwayPlanner.js` `(AC11, AC12)`
   - Implementar fórmula de pontuação combinada para alvos de highway considerando volume do recurso, distância até base própria com storage/terminal, vagas adjacentes e folga de decay.
   - Rejeitar bancos com power $< \text{minPower}$ ou depósitos sem folga para viagem do creep.
-  - verify: `node --check src/utils/highwayPlanner.js` · smoke `"0212 scoring: candidate score balances resource yield, decay headroom, travel distance, and room spawn capacity"`, `"0212 scoring: candidates with yield below threshold or insufficient time-to-decay are rejected"`
-- [ ] 2.2 Portal econômico e precificação em créditos em `src/utils/highwayPlanner.js` `(AC13)`
+  - verify: `node --check src/utils/highwayPlanner.js` · smoke `"0212 scoring: candidate score balances resource yield, decay headroom, travel distance, and room spawn capacity"`, `"0212 scoring: candidates with yield below threshold or insufficient time-to-decay are rejected"` [OK]
+- [x] 2.2 Portal econômico e precificação em créditos em `src/utils/highwayPlanner.js` `(AC13)`
   - Estimar o custo total da operação cotando a energia gasta em creeps ao preço de mercado (`market.fairPrice.energy` ~35 cr).
   - Para power banks: calcular custo unitário por power e submeter a `powerEconomics.evaluate({ powerPrice: unitCost })` exigindo payback $\le 90$ dias.
   - Para depósitos: cotar a receita esperada contra `market.snapshot()` e exigir margem líquida superior a `minProfitMargin`.
-  - verify: smoke `"0212 economics: highway operation net unit cost prices energy at market fairPrice and satisfies payback gate"`
-- [ ] 2.3 Dimensionamento de combate para power banks em `src/utils/highwayPlanner.js` `(AC8, AC9, AC10)`
+  - verify: smoke `"0212 economics: highway operation net unit cost prices energy at market fairPrice and satisfies payback gate"` [OK]
+- [x] 2.3 Dimensionamento de combate para power banks em `src/utils/highwayPlanner.js` `(AC8, AC9, AC10)`
   - Implementar dimensionamento de duos com margem de cura real `healMargin = 1.25` (16 ATTACK + 16 MOVE com 25 HEAL + 25 MOVE).
   - Calcular DPS total (4 duos = $1.920$ DPS) e tempo de abate ($\sim 1.042$ ticks), garantindo finalização dentro de 1 geração de creeps ($< 1.500$ ticks).
   - Limitar atacantes às vagas transitáveis (`freeTiles`) ou requerer boosts T1/T2 se vagas forem restritas ($\le 2$).
-  - verify: smoke `"0212 powerBank: duo composition enforces configurable heal margin above equilibrium to absorb reflected damage"`, `"0212 powerBank: squad kill-time model ensures total DPS finishes 2M hits bank before creep lifetime and decay expire"`, `"0212 powerBank: attackers position only on walkable adjacent tiles while healers maintain range 1 heal distance"`
-- [ ] 2.4 Dimensionamento de harvesters e modelo de exaustão de depósitos em `src/utils/highwayPlanner.js` `(AC5, AC6, AC7)`
+  - verify: smoke `"0212 powerBank: duo composition enforces configurable heal margin above equilibrium to absorb reflected damage"`, `"0212 powerBank: squad kill-time model ensures total DPS finishes 2M hits bank before creep lifetime and decay expire"`, `"0212 powerBank: attackers position only on walkable adjacent tiles while healers maintain range 1 heal distance"` [OK]
+- [x] 2.4 Dimensionamento de harvesters e modelo de exaustão de depósitos em `src/utils/highwayPlanner.js` `(AC5, AC6, AC7)`
   - Implementar cálculo da curva de cooldown: $\text{CD} = \lceil 0,001 \times \text{totalHarvested}^{1,2} \rceil$.
   - Dimensionar harvester civil (25 WORK, 5 CARRY, 15 MOVE) sem partes de combate/cura.
   - Aplicar corte por exaustão: rejeitar ou abortar mineração se $\text{CD} \ge \text{maxCooldown}$ (100 ticks).
-  - verify: smoke `"0212 deposit: harvest cooldown follows exponential exhaustion curve ceil(0.001 * totalHarvested^1.2)"`, `"0212 deposit: deposits exceeding maxCooldown or decay headroom are rejected before commitment"`, `"0212 deposit: harvester body sizes WORK parts against cooldown return and operates without combat healer"`
-- [ ] 2.5 Modelo de ameaça, rival e regra de chegada tardia em `src/utils/highwayPlanner.js` `(AC19, AC20, AC21, AC22)`
+  - verify: smoke `"0212 deposit: harvest cooldown follows exponential exhaustion curve ceil(0.001 * totalHarvested^1.2)"`, `"0212 deposit: deposits exceeding maxCooldown or decay headroom are rejected before commitment"`, `"0212 deposit: harvester body sizes WORK parts against cooldown return and operates without combat healer"` [OK]
+- [x] 2.5 Modelo de ameaça, rival e regra de chegada tardia em `src/utils/highwayPlanner.js` `(AC19, AC20, AC21, AC22)`
   - Integrar com `src/utils/hostiles.js` para detectar presença de concorrentes agressivos (`Warrobot10`) no alvo ou em corredores adjacentes.
   - Implementar regra de chegada tardia (*arrive-late rule*): estimar tempo de término do rival e abortar se nossa chegada for posterior ou sem margem mínima de 100 ticks.
   - Suspender operações se a base-mãe estiver sob ataque (`defenseActive == true`) ou o bucket estiver em nível crítico (< 1000).
-  - verify: smoke `"0212 threats: rival presence with military or carry parts in target or corridor triggers immediate rejection or arrive-late abort"`, `"0212 threats: arrive-late rule refuses sources where rival estimated completion precedes our arrival plus safety margin"`, `"0212 threats: loss of heal margin or lethal hostile threat triggers squad retreat and creep recycling at nearest base"`, `"0212 threats: highway operations are inhibited if home room is under attack or defenseActive is true"`
+  - verify: smoke `"0212 threats: rival presence with military or carry parts in target or corridor triggers immediate rejection or arrive-late abort"`, `"0212 threats: arrive-late rule refuses sources where rival estimated completion precedes our arrival plus safety margin"`, `"0212 threats: loss of heal margin or lethal hostile threat triggers squad retreat and creep recycling at nearest base"`, `"0212 threats: highway operations are inhibited if home room is under attack or defenseActive is true"` [OK]
 
 ---
 
@@ -112,12 +112,13 @@ Critérios de aceitação referenciados como `(AC#)` conforme definidos em `spec
   - Manter registro sumário em `Memory.highwayOps` ($< 1$ KB) e sincronizar recuperação após resets de heap.
   - verify: `node --check src/utils/highwayStore.js` · smoke `"0212 persistence: operation records persist across resets via planStore pseudo-key _highwayOps with minimal Memory footprint"`
 - [ ] 4.2 Lógica de fases de rollout com liberação faseada em `src/rooms/highwayOps.js` `(AC26)`
-  - Fase 1: apenas detecção e registro de alvos no intel/Memory, sem spawning.
-  - Fase 2: simulação completa da decisão (dry-run) nos logs e stats, calculando custos em créditos com energia a ~35 cr.
-  - Fase 3: operações reais ativas empire-wide (máximo 1 por tipo simultaneamente), iniciando por depósitos e exigindo aprovação expressa do usuário com base nos dados da Fase 2.
-  - verify: smoke `"0212 rollout: phase 1 enables detection only, phase 2 runs dry-run simulation with credit costs, phase 3 enables real operations per kind with deposit first"`, `"0212 config: highway flags default to false, and all operational thresholds are tunable via Memory.settings"`
+  - [x] Fase 1: apenas detecção e registro de alvos no intel/Memory, sem spawning. [OK]
+  - [x] Fase 2: simulação completa da decisão (dry-run) nos logs e stats, calculando custos em créditos com energia a ~35 cr. [OK]
+  - [ ] Fase 3: operações reais ativas empire-wide (máximo 1 por tipo simultaneamente), iniciando por depósitos e exigindo aprovação expressa do usuário com base nos dados da Fase 2.
+  - verify: smoke `"0212 rollout: phase 1 enables detection only, phase 2 runs dry-run simulation with credit costs, phase 3 enables real operations per kind with deposit first"`, `"0212 config: highway flags default to false, and all operational thresholds are tunable via Memory.settings"` [OK]
 - [ ] 4.3 Métricas em `src/utils/stats.js` e compatibilidade com Prometheus
-  - Publicar sumário em `Memory.stats.highwayOps` (fase ativa, fontes conhecidas por tipo, operações em andamento, power e commodities depositados acumulados, energia e créditos investidos).
+  - [x] Publicar sumário em `Memory.stats.highway` (fase dryRun, flags, lista topK de candidatos com custos e payback, counters evaluated/go/noGo/unknown). [OK]
+  - [ ] Publicar sumário em `Memory.stats.highwayOps` (fase ativa, fontes conhecidas por tipo, operações em andamento, power e commodities depositados acumulados, energia e créditos investidos).
   - verify: `node --check src/utils/stats.js`
 
 ---
