@@ -1,115 +1,129 @@
-# 0212 — Raids de power bank — Tasks
+# 0212 — Coleta de recursos de highway (power banks e deposits) — Tasks
 
 Ordenadas por dependência lógica e tranches de entrega. Cada tarefa é pequena,
 verificável de forma independente por workers, e termina com um comando de
-verificação (`node --check`, smoke test ou check manual).
+verificação (`node --check`, smoke test ou conferência estrutural).
 Critérios de aceitação referenciados como `(AC#)` conforme definidos em `spec.md`.
 
 ---
 
 ## Tranche 0 — Reconciliação e Fundamentos
 
-- [ ] 0.1 Reconciliar os pontos em aberto do scout (`inputs/scout-code-map.md`) com `spec.md` e `plan.md`
-  - Reconciliar alcance e cadência de observação de highways: raio Chebyshev de 10 salas (`OBSERVER_RANGE = 10`), intervalo padrão `power.raid.observeInterval = 20` ticks.
-  - Reconciliar composição de squad: duos unboosted com proporção inegociável de 1,25 partes de `HEAL` por parte de `ATTACK` (20 ATTACK + 25 MOVE + 5 TOUGH com 25 HEAL + 25 MOVE) como baseline; boosts apenas sob restrição de vagas livres ou decisão de configuração.
-  - Reconciliar protocolo de abort: recuo imediato para a sala própria mais próxima e reciclagem via `spawn.recycleCreep()` para restituição de energia.
-  - Reconciliar persistência: pseudo-chave `_powerRaids` no `planStore.js` sob demanda, espelho em `Memory.powerRaids` $< 1$ KB.
-  - Reconciliar portais: payback $\le 90$ dias via `powerEconomics.evaluate` (0210) e atividade `powerRaid:<bank room>` via `src/utils/activity.js` (0213 C).
-  - verify: conferência cruzada com `spec.md` e `plan.md`
+- [ ] 0.1 Reconciliar premissas de highway, constantes de depósitos e revisões do lead
+  - Reconciliar premissas de spawn de depósitos: verificar comportamento de spawn em salas de highway ($x \pmod{10} = 0 \lor y \pmod{10} = 0$) e interseções no código/documentação do Screeps.
+  - Reconciliar constantes oficiais de depósitos: `DEPOSIT_EXHAUST_MULTIPLIER = 0.001`, `DEPOSIT_EXHAUST_POW = 1.2`, `DEPOSIT_DECAY_TIME = 50000`, e rendimento de 1 recurso por tick por parte `WORK`.
+  - Reconciliar dimensionamento de power bank com margem de cura real: `healMargin = 1.25` sobre o equilíbrio (razão 1,56 `HEAL` por `ATTACK`), duo padrão com 16 ATTACK + 16 MOVE e 25 HEAL + 25 MOVE, força de 4 duos ($1.920$ DPS, $\sim 1.042$ ticks para matar, $\sim 38.400$ energia de combate).
+  - Reconciliar precificação de energia em créditos a valor de mercado (~35 cr/energia), portal de payback $\le 90$ dias (0210) e cálculo de ROI em créditos (0213 C).
+  - Reconciliar entrega de commodities no Storage/Terminal sem duplicação da lógica fabril do `craftPlanner.js` e `resourcePolicy.js`.
+  - Reconciliar persistência em `_highwayOps` no `planStore.js` e atividade `highway:<kind>:<room>` em `src/utils/activity.js`.
+  - verify: conferência cruzada entre `inputs/scout-code-map.md`, `spec.md` e `plan.md`
 
 ---
 
 ## Tranche 1 — Intel e Varredura de Highways
 
-- [ ] 1.1 Configuração modular de raids em `src/utils/config.js` `(AC23)`
-  - Adicionar defaults sob `power.raid.*`: `enabled` (`false`), `phase` (1), `minPower` (3000), `maxDistance` (4), `maxActive` (1), `observeInterval` (20), `minFreeTiles` (2), `safetyMarginTicks` (100), `budgetEnergyCap` (60000).
+- [ ] 1.1 Configuração modular de highway em `src/utils/config.js` `(AC27)`
+  - Adicionar configurações sob `highway.powerBanks.*` e `highway.deposits.*` com flags mestres desligadas por padrão (`false`).
+  - Incluir `phase` (1), `maxDistance` (4), `observeInterval` (20), `safetyMarginTicks` (100).
+  - Definir defaults de power bank: `minPower` (3000), `healMargin` (1.25), `maxActive` (1), `budgetEnergyCap` (60000).
+  - Definir defaults de depósitos: `maxCooldown` (100), `minProfitMargin` (1.20), `maxActive` (1), `budgetEnergyCap` (25000).
+  - Preservar aliases de leitura para a chave legada `power.raid.*`.
   - verify: `node --check src/utils/config.js`
-- [ ] 1.2 Módulo de intel dedicado `src/utils/powerBankIntel.js` `(AC1, AC2, AC3)`
-  - Implementar extração de dados ao avistar banco em highway: `hits`, `power`, `ticksToDecay`, `pos`, e contagem de tiles adjacentes transitáveis (`freeTiles`).
-  - Implementar filtro de highway ($x \pmod{10} = 0$ ou $y \pmod{10} = 0$).
-  - Implementar purga de bancos destruídos, decaídos ou desaparecidos.
-  - verify: `node --check src/utils/powerBankIntel.js` · smoke `"0212 intel: observer records power bank hits, power, decay, pos, and free adjacent tiles without creating new room.find per tick"`, `"0212 intel: power banks are detected only in highway rooms and filtered out of enemyStructures in intel.js"`, `"0212 intel: stale or decayed power banks are pruned from intel and candidate list"`
+- [ ] 1.2 Módulo de intel dedicado `src/utils/highwayIntel.js` `(AC1, AC2, AC3)`
+  - Implementar abstração de fonte de recursos (`powerBank` e `deposit`).
+  - Extrair dados ao avistar alvos: `id`, `kind`, `resource`, `hits` ou `cooldown`, `ticksToDecay`, coordenadas exatas e tiles adjacentes transitáveis (`freeTiles`).
+  - Implementar filtro de highway ($x \pmod{10} = 0 \lor y \pmod{10} = 0$) e ignorar alvos fora de corredores.
+  - Implementar purga de fontes decaídas, bancos destruídos e depósitos com cooldown excedente a `maxCooldown`.
+  - verify: `node --check src/utils/highwayIntel.js` · smoke `"0212 intel: observer records resource sources with kind, resource, decay, pos, and free adjacent tiles without creating new room.find per tick"`, `"0212 intel: resource sources are detected only in highway rooms and filtered out of enemyStructures in intel.js"`, `"0212 intel: stale or decayed sources are pruned from intel and candidate list"`
 - [ ] 1.3 Gancho de observação em `src/structures/observer.js` e `src/rooms/intel.js` `(AC1, AC4)`
   - Em `observer.js`: agendar observação de highway a cada `observeInterval` quando não houver requisições de layout ou console pendentes.
-  - Em `intel.js`: acionar `powerBankIntel.observeRoom(room)` ao ter visão de highway, mantendo o filtro de `STRUCTURE_POWER_BANK` fora de `FIND_HOSTILE_STRUCTURES`.
+  - Em `intel.js`: acionar `highwayIntel.observeRoom(room)` ao ter visão de highway, varrendo `FIND_DEPOSITS` e estruturas neutras sem poluir `FIND_HOSTILE_STRUCTURES`.
   - verify: `node --check src/structures/observer.js src/rooms/intel.js` · smoke `"0212 intel: highway scan shares the global observer budget without starving layout or visual requests"`
-- [ ] 1.4 Suíte de testes de intel em `test/powerBankRaidCases.js`
-  - Criar arquivo de teste exercitando parsing de banco, purga de stale e cálculo de vagas livres adjacentes.
-  - verify: `node --check test/powerBankRaidCases.js`
+- [ ] 1.4 Suíte de testes de intel em `test/highwayResourceCases.js`
+  - Criar bateria de testes offline para detecção de power banks e depósitos, contagem de tiles livres e purga de expirados.
+  - verify: `node --check test/highwayResourceCases.js`
 
 ---
 
-## Tranche 2 — Planejador, Economia e Ameaças
+## Tranche 2 — Planejador, Modelos Físicos e Economia
 
-- [ ] 2.1 Scoring de candidatos em `src/utils/powerBankPlanner.js` `(AC5, AC6)`
-  - Implementar fórmula de pontuação de bancos considerando `power`, distância em salas até base com power spawn/terminal, vagas adjacentes e folga de decay.
-  - Rejeitar bancos com power $< \text{minPower}$ ou tempo restante insuficiente para viagem + abate.
-  - verify: `node --check src/utils/powerBankPlanner.js` · smoke `"0212 scoring: candidate score balances power amount, decay headroom, travel distance, and room spawn capacity"`, `"0212 scoring: banks with power below power.raid.minPower or time-to-decay insufficient for travel plus kill time are rejected"`
-- [ ] 2.2 Portal econômico e payback em `src/utils/powerBankPlanner.js` `(AC7)`
-  - Estimar custo total do raid (spawns de combate + haulers + boosts + frete + CPU) a fair price.
-  - Calcular custo unitário por power e submeter a `powerEconomics.evaluate({ powerPrice: unitCost })`.
-  - Rejeitar com `refused:payback-too-long` se payback $> 90$ dias ou veredito `hold`.
-  - verify: smoke `"0212 economics: raid net unit cost must satisfy powerEconomics.evaluate payback within power.maxPaybackDays"`
-- [ ] 2.3 Dimensionamento de squad e modelo de combate em `src/utils/powerBankPlanner.js` `(AC10, AC11, AC12)`
-  - Implementar dimensionamento de duplas com proporção de 1,25 `HEAL` por `ATTACK` unboosted.
-  - Calcular DPS total e tempo de abate garantindo término dentro de 1 geração de creeps ($< 1.500$ ticks).
-  - Limitar atacantes às vagas livres transitáveis (`freeTiles`); exigir boost se vagas forem restritas ($\le 2$).
-  - verify: smoke `"0212 squad: duo composition pairs 1.25 HEAL parts per ATTACK part to out-heal 50% reflected damage unboosted"`, `"0212 squad: squad kill-time model ensures total DPS finishes the 2M hits bank before creep lifetime and bank decay expire"`, `"0212 squad: attackers position only on walkable adjacent tiles while healers maintain range 1 heal distance"`
-- [ ] 2.4 Modelo de ameaça, rival e regra de chegada tardia em `src/utils/powerBankPlanner.js` `(AC15, AC16, AC17, AC18)`
-  - Integrar com `src/utils/hostiles.js` para detectar presença de competidores agressivos (incluindo `Warrobot10`) no alvo ou em corredores adjacentes.
-  - Implementar regra de chegada tardia (*arrive-late rule*): estimar DPS do rival e abortar se nossa chegada for posterior ou sem margem mínima de 100 ticks.
-  - Checar inibição por defesa de base: suspender raids se `defenseActive == true` ou se houver invasores em salas proprietárias (§9 da Constituição).
-  - verify: smoke `"0212 threats: rival squad with military or carry parts in target or corridor triggers immediate rejection or arrive-late abort"`, `"0212 threats: arrive-late rule refuses banks where rival estimated kill time precedes our arrival plus safety margin"`, `"0212 threats: loss of heal margin or lethal hostile threat triggers squad retreat and creep recycling at nearest base"`, `"0212 threats: raid is inhibited if home room is under attack or defenseActive is true, preserving spawn-safe margin"`
+- [ ] 2.1 Scoring de candidatos em `src/utils/highwayPlanner.js` `(AC11, AC12)`
+  - Implementar fórmula de pontuação combinada para alvos de highway considerando volume do recurso, distância até base própria com storage/terminal, vagas adjacentes e folga de decay.
+  - Rejeitar bancos com power $< \text{minPower}$ ou depósitos sem folga para viagem do creep.
+  - verify: `node --check src/utils/highwayPlanner.js` · smoke `"0212 scoring: candidate score balances resource yield, decay headroom, travel distance, and room spawn capacity"`, `"0212 scoring: candidates with yield below threshold or insufficient time-to-decay are rejected"`
+- [ ] 2.2 Portal econômico e precificação em créditos em `src/utils/highwayPlanner.js` `(AC13)`
+  - Estimar o custo total da operação cotando a energia gasta em creeps ao preço de mercado (`market.fairPrice.energy` ~35 cr).
+  - Para power banks: calcular custo unitário por power e submeter a `powerEconomics.evaluate({ powerPrice: unitCost })` exigindo payback $\le 90$ dias.
+  - Para depósitos: cotar a receita esperada contra `market.snapshot()` e exigir margem líquida superior a `minProfitMargin`.
+  - verify: smoke `"0212 economics: highway operation net unit cost prices energy at market fairPrice and satisfies payback gate"`
+- [ ] 2.3 Dimensionamento de combate para power banks em `src/utils/highwayPlanner.js` `(AC8, AC9, AC10)`
+  - Implementar dimensionamento de duos com margem de cura real `healMargin = 1.25` (16 ATTACK + 16 MOVE com 25 HEAL + 25 MOVE).
+  - Calcular DPS total (4 duos = $1.920$ DPS) e tempo de abate ($\sim 1.042$ ticks), garantindo finalização dentro de 1 geração de creeps ($< 1.500$ ticks).
+  - Limitar atacantes às vagas transitáveis (`freeTiles`) ou requerer boosts T1/T2 se vagas forem restritas ($\le 2$).
+  - verify: smoke `"0212 powerBank: duo composition enforces configurable heal margin above equilibrium to absorb reflected damage"`, `"0212 powerBank: squad kill-time model ensures total DPS finishes 2M hits bank before creep lifetime and decay expire"`, `"0212 powerBank: attackers position only on walkable adjacent tiles while healers maintain range 1 heal distance"`
+- [ ] 2.4 Dimensionamento de harvesters e modelo de exaustão de depósitos em `src/utils/highwayPlanner.js` `(AC5, AC6, AC7)`
+  - Implementar cálculo da curva de cooldown: $\text{CD} = \lceil 0,001 \times \text{totalHarvested}^{1,2} \rceil$.
+  - Dimensionar harvester civil (25 WORK, 5 CARRY, 15 MOVE) sem partes de combate/cura.
+  - Aplicar corte por exaustão: rejeitar ou abortar mineração se $\text{CD} \ge \text{maxCooldown}$ (100 ticks).
+  - verify: smoke `"0212 deposit: harvest cooldown follows exponential exhaustion curve ceil(0.001 * totalHarvested^1.2)"`, `"0212 deposit: deposits exceeding maxCooldown or decay headroom are rejected before commitment"`, `"0212 deposit: harvester body sizes WORK parts against cooldown return and operates without combat healer"`
+- [ ] 2.5 Modelo de ameaça, rival e regra de chegada tardia em `src/utils/highwayPlanner.js` `(AC19, AC20, AC21, AC22)`
+  - Integrar com `src/utils/hostiles.js` para detectar presença de concorrentes agressivos (`Warrobot10`) no alvo ou em corredores adjacentes.
+  - Implementar regra de chegada tardia (*arrive-late rule*): estimar tempo de término do rival e abortar se nossa chegada for posterior ou sem margem mínima de 100 ticks.
+  - Suspender operações se a base-mãe estiver sob ataque (`defenseActive == true`) ou o bucket estiver em nível crítico (< 1000).
+  - verify: smoke `"0212 threats: rival presence with military or carry parts in target or corridor triggers immediate rejection or arrive-late abort"`, `"0212 threats: arrive-late rule refuses sources where rival estimated completion precedes our arrival plus safety margin"`, `"0212 threats: loss of heal margin or lethal hostile threat triggers squad retreat and creep recycling at nearest base"`, `"0212 threats: highway operations are inhibited if home room is under attack or defenseActive is true"`
 
 ---
 
 ## Tranche 3 — Atribuição de Atividade, Logística de Haulers e Ciclo Operacional
 
-- [ ] 3.1 Suporte a `powerRaid:<bank room>` em `src/utils/activity.js` `(AC8, AC9)`
-  - Estender `idFor`, `idForCreep` e `parseId` para suportar o kind `powerRaid`.
-  - Atribuir automaticamente `activityId` a creeps com roles de raid e haulers vinculados.
-  - Integrar crédito de entrega em storage/terminal via `market.snapshot()` e consolidação de ROI.
-  - verify: `node --check src/utils/activity.js` · smoke `"0212 economics: activity kind powerRaid:<bank room> registers spawn, renew, boost, and cpu costs via activity.idForCreep"`, `"0212 economics: delivery of power to home storage or terminal credits activity value once using market snapshot valuation"`
-- [ ] 3.2 Logística de haulers e temporização em `src/utils/powerBankPlanner.js` `(AC13, AC14)`
-  - Calcular total de partes `CARRY` necessárias para a carga do banco ($\lceil \text{power} / 50 \rceil$).
-  - Computar `hitsTrigger` para disparo de spawn e partida de haulers alinhados à quebra do banco.
-  - verify: smoke `"0212 hauler: hauler capacity is sized to bank power and timed to arrive within window before bank destruction"`, `"0212 hauler: dropped power is scooped immediately and delivered to nearest owned room with power spawn or storage"`
-- [ ] 3.3 Máquina de estados operacional em `src/rooms/powerRaid.js` `(AC17, AC19)`
-  - Implementar ciclo determinístico: `scout` $\to$ `commit` $\to$ `assemble` $\to$ `travel` $\to$ `attack` $\to$ `haul` $\to$ `deposit` $\to$ `close`.
-  - Implementar transição de segurança para `abort`: recuo de creeps vivos para a base e invocação de `spawn.recycleCreep()`.
-  - verify: `node --check src/rooms/powerRaid.js` · smoke `"0212 lifecycle: operation transitions deterministically through scout, commit, assemble, travel, attack, haul, deposit, close"`
-- [ ] 3.4 Despacho em `src/main.js` sob guard e gate de CPU `(AC21)`
-  - Adicionar chamada `guard("powerRaid", powerRaid.run)` antes de `guard("terminalOps")` / `guard("powerPurchase")`.
-  - Pular processamento de raids quando `Game.cpu.bucket < 1000`.
-  - verify: `node --check src/main.js` · smoke `"0212 cpu: power raid operations respect cpuTier gates, run under guard, and consume zero CPU when disabled or bucket low"`
+- [ ] 3.1 Suporte a `highway:<kind>:<room>` em `src/utils/activity.js` `(AC14, AC15)`
+  - Estender `idFor`, `idForCreep` e `parseId` para suportar o prefixo `highway` com sub-tipos (`powerBank`, `deposit`).
+  - Atribuir automaticamente `activityId` a creeps envolvidos em operações de highway.
+  - Integrar crédito contábil de entrega em Storage/Terminal via `market.snapshot()`.
+  - verify: `node --check src/utils/activity.js` · smoke `"0212 economics: activity kind highway:<kind>:<room> registers spawn, renew, boost, and cpu costs via activity.idForCreep"`, `"0212 economics: delivery of resource to home storage or terminal credits activity value once using market snapshot valuation"`
+- [ ] 3.2 Logística de haulers e shuttles em `src/utils/highwayPlanner.js` `(AC17, AC18)`
+  - Power banks: calcular partes CARRY totais e computar `hitsTrigger` para chegada sincronizada antes da destruição da estrutura.
+  - Depósitos: dimensionar shuttles de transporte vaivém para recolher o buffer do harvester e manter a extração contínua.
+  - verify: smoke `"0212 hauler: hauler capacity is sized to resource payload and timed to arrive within window before collection"`, `"0212 hauler: dropped or harvested resources are scooped immediately and delivered to nearest owned room"`
+- [ ] 3.3 Handoff com fábricas e terminal de destino `(AC16)`
+  - Garantir que recursos descarregados em Storage/Terminal fiquem imediatamente acessíveis ao `craftPlanner.js` e `resourcePolicy.js` sem disparar lógicas manuais concorrentes.
+  - verify: smoke `"0212 factory: harvested deposit commodities are delivered to storage or terminal without altering factory craft planner"`
+- [ ] 3.4 Máquina de estados operacional em `src/rooms/highwayOps.js` `(AC21, AC23)`
+  - Implementar ciclo determinístico: `scout` $\to$ `commit` $\to$ `assemble` $\to$ `travel` $\to$ `operate` (`attack` | `harvest`) $\to$ `haul` $\to$ `deposit` $\to$ `close`.
+  - Implementar transição de segurança para `abort`: recuo dos creeps vivos para a base mais próxima e invocação de `spawn.recycleCreep()`.
+  - verify: `node --check src/rooms/highwayOps.js` · smoke `"0212 lifecycle: operation transitions deterministically through scout, commit, assemble, travel, operate, haul, deposit, close"`
+- [ ] 3.5 Despacho em `src/main.js` sob guard e gate de CPU `(AC25)`
+  - Adicionar chamada `guard("highwayOps", highwayOps.run)` antes de `guard("terminalOps")` / `guard("powerPurchase")`.
+  - Pular processamento de operações de highway quando `Game.cpu.bucket < 1000`.
+  - verify: `node --check src/main.js` · smoke `"0212 cpu: highway operations respect cpuTier gates, run under guard, and consume zero CPU when disabled or bucket low"`
 
 ---
 
 ## Tranche 4 — Persistência, Rollout Gradual e Métricas
 
-- [ ] 4.1 Persistência via `planStore` em `src/utils/powerRaidStore.js` `(AC20)`
-  - Implementar serialização do estado de operações sob a pseudo-chave `_powerRaids` no `planStore.js`.
-  - Manter registro leve no `Memory.powerRaids` ($< 1$ KB) e sincronizar restauração pós-reset.
-  - verify: `node --check src/utils/powerRaidStore.js` · smoke `"0212 persistence: operation records persist across resets via planStore pseudo-key _powerRaids with minimal Memory footprint"`
-- [ ] 4.2 Lógica de fases de rollout em `src/rooms/powerRaid.js` `(AC22)`
-  - Fase 1: somente coleta de intel de highway e pontuação no heap/Memory, sem spawning.
-  - Fase 2: simulação completa da decisão (dry-run) logada no console e estatísticas.
-  - Fase 3: raids reais ativos com limite máximo de 1 operação simultânea (`power.raid.maxActive = 1`).
-  - verify: smoke `"0212 rollout: phase 1 enables detection only, phase 2 runs dry-run decision simulation, phase 3 allows single active raid"`, `"0212 config: power.raid.enabled defaults to false, and all operational thresholds are tunable via Memory.settings"`
-- [ ] 4.3 Métricas em `src/utils/stats.js`
-  - Publicar sumário em `Memory.stats.powerRaids` (fase ativa, bancos conhecidos, operações em curso, power depositado acumulado, energia gasta).
+- [ ] 4.1 Persistência via `planStore` em `src/utils/highwayStore.js` `(AC24)`
+  - Implementar serialização do estado de operações ativas e histórico sob o segmento `_highwayOps` no `planStore.js`.
+  - Manter registro sumário em `Memory.highwayOps` ($< 1$ KB) e sincronizar recuperação após resets de heap.
+  - verify: `node --check src/utils/highwayStore.js` · smoke `"0212 persistence: operation records persist across resets via planStore pseudo-key _highwayOps with minimal Memory footprint"`
+- [ ] 4.2 Lógica de fases de rollout com liberação faseada em `src/rooms/highwayOps.js` `(AC26)`
+  - Fase 1: apenas detecção e registro de alvos no intel/Memory, sem spawning.
+  - Fase 2: simulação completa da decisão (dry-run) nos logs e stats, calculando custos em créditos com energia a ~35 cr.
+  - Fase 3: operações reais ativas empire-wide (máximo 1 por tipo simultaneamente), iniciando por depósitos e exigindo aprovação expressa do usuário com base nos dados da Fase 2.
+  - verify: smoke `"0212 rollout: phase 1 enables detection only, phase 2 runs dry-run simulation with credit costs, phase 3 enables real operations per kind with deposit first"`, `"0212 config: highway flags default to false, and all operational thresholds are tunable via Memory.settings"`
+- [ ] 4.3 Métricas em `src/utils/stats.js` e compatibilidade com Prometheus
+  - Publicar sumário em `Memory.stats.highwayOps` (fase ativa, fontes conhecidas por tipo, operações em andamento, power e commodities depositados acumulados, energia e créditos investidos).
   - verify: `node --check src/utils/stats.js`
 
 ---
 
 ## Tranche 5 — Integração e Verificação Final (Lead)
 
-- [ ] 5.1 Registrar `test/powerBankRaidCases.js` em `test/smoke.js`
+- [ ] 5.1 Registrar `test/highwayResourceCases.js` em `test/smoke.js`
   - Executar suíte completa offline e garantir 0 FAIL.
   - verify: `node test/smoke.js "$(pwd)"` verde
 - [ ] 5.2 Build de produção
   - verify: `npx grunt` compila `dist/main.js` sem erros
 - [ ] 5.3 Atualização documental e observabilidade (Lead)
-  - Atualizar `specs/ROADMAP.md` (linha 0212 status $\to$ done) e `specs/ARCHITECTURE.md`.
-  - Adicionar gauges de power raid ao `exporter.py` e tabela na linha de ROI do Grafana (`grafana.json`).
-  - verify: conferência de documentação e JSON do dashboard válido
+  - Atualizar linha 0212 em `specs/ROADMAP.md` e a seção de arquitetura em `specs/ARCHITECTURE.md`.
+  - Adicionar gauges de highway ops ao `exporter.py` e painel de ROI de highway no `grafana.json`.
+  - verify: conferência de documentação e validação de sintaxe JSON do dashboard
