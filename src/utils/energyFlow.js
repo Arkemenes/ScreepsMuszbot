@@ -942,7 +942,11 @@ function step() {
 
     win.ticks++;
     const target = intCfg("windowTicks", 14);
-    if (win.ticks >= target) close(now);
+    if (win.ticks >= target) {
+        close(now);
+    } else if (energyFlowStore.writePending() && published) {
+        energyFlowStore.save({ published, win: null });
+    }
 }
 
 function tick() {

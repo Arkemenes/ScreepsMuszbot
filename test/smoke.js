@@ -19475,5 +19475,7 @@ require("./cpuSankeyCases")(PROJECT, assert);
 require("./energyFlowCases")(PROJECT, assert);
 // ROADMAP 0213 C: Activity ROI (costs, deliveries, valuation, window/life ROI, Memory.stats.activities).
 require("./activityRoiCases")(PROJECT, assert);
+// Activity ROI & planStore persistence integration test
+require("./activityPersistIntegrationCases")(PROJECT, assert);
 // ROADMAP 0215: isolated official-engine laboratory contracts.
 require("./simulationLabCases")(PROJECT, assert);

@@ -157,10 +157,12 @@ function activate() {
     if (activityStore.wantsActive()) roiId = segmentId(roiKey);
     activityStore.bindSegment(roiId);
     const roiRestoring = roiId !== null && !activityStore.resolved();
-    const writing = (reportId !== null && !restoring && energyReportStore.writePending()) ||
-                    (flowId !== null && !flowRestoring && energyFlowStore.writePending()) ||
-                    (roiId !== null && !roiRestoring && activityStore.writePending());
-    const limit = writing ? MAX_ACTIVE - 1 : MAX_ACTIVE;
+    let writePendingCount = 0;
+    if (reportId !== null && !restoring && energyReportStore.writePending()) writePendingCount++;
+    if (flowId !== null && !flowRestoring && energyFlowStore.writePending()) writePendingCount++;
+    if (roiId !== null && !roiRestoring && activityStore.writePending()) writePendingCount++;
+    const writing = writePendingCount > 0;
+    const limit = Math.max(1, MAX_ACTIVE - writePendingCount);
     const ids = [];
     const push = (id) => {
         if (id != null && ids.indexOf(id) === -1 && ids.length < limit) {

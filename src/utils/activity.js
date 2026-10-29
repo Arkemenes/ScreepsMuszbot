@@ -413,11 +413,55 @@ function onRestore(payload) {
     const data = payload.data;
     if (data.running && typeof data.running === "object") {
         for (const id in data.running) {
+            const persisted = data.running[id];
             if (!runningActivities[id]) {
-                const act = data.running[id];
-                act.life = computeMetrics(act.cost, act.value, act.unpriced);
-                act.win = computeMetrics(act.winCost, act.winValue, act.winUnpriced);
-                runningActivities[id] = act;
+                persisted.life = computeMetrics(persisted.cost, persisted.value, persisted.unpriced);
+                persisted.win = computeMetrics(persisted.winCost, persisted.winValue, persisted.winUnpriced);
+                runningActivities[id] = persisted;
+            } else {
+                // If the activity was tentatively opened during un-hydrated ticks before restore resolved,
+                // merge ephemeral post-reset increments into the real persisted activity.
+                const cur = runningActivities[id];
+                persisted.cost.spawn = ((persisted.cost && persisted.cost.spawn) || 0) + ((cur.cost && cur.cost.spawn) || 0);
+                persisted.cost.renew = ((persisted.cost && persisted.cost.renew) || 0) + ((cur.cost && cur.cost.renew) || 0);
+                persisted.cost.boost = ((persisted.cost && persisted.cost.boost) || 0) + ((cur.cost && cur.cost.boost) || 0);
+                persisted.cost.cpu = ((persisted.cost && persisted.cost.cpu) || 0) + ((cur.cost && cur.cost.cpu) || 0);
+
+                persisted.winCost.spawn = ((persisted.winCost && persisted.winCost.spawn) || 0) + ((cur.winCost && cur.winCost.spawn) || 0);
+                persisted.winCost.renew = ((persisted.winCost && persisted.winCost.renew) || 0) + ((cur.winCost && cur.winCost.renew) || 0);
+                persisted.winCost.boost = ((persisted.winCost && persisted.winCost.boost) || 0) + ((cur.winCost && cur.winCost.boost) || 0);
+                persisted.winCost.cpu = ((persisted.winCost && persisted.winCost.cpu) || 0) + ((cur.winCost && cur.winCost.cpu) || 0);
+
+                if (cur.gain) {
+                    if (!persisted.gain) persisted.gain = Object.create(null);
+                    for (const r in cur.gain) {
+                        persisted.gain[r] = (persisted.gain[r] || 0) + cur.gain[r];
+                    }
+                }
+                if (cur.winGain) {
+                    if (!persisted.winGain) persisted.winGain = Object.create(null);
+                    for (const r in cur.winGain) {
+                        persisted.winGain[r] = (persisted.winGain[r] || 0) + cur.winGain[r];
+                    }
+                }
+                persisted.value = (persisted.value || 0) + (cur.value || 0);
+                persisted.winValue = (persisted.winValue || 0) + (cur.winValue || 0);
+                if (Array.isArray(cur.unpriced)) {
+                    if (!Array.isArray(persisted.unpriced)) persisted.unpriced = [];
+                    for (const u of cur.unpriced) {
+                        if (!persisted.unpriced.includes(u)) persisted.unpriced.push(u);
+                    }
+                }
+                if (Array.isArray(cur.winUnpriced)) {
+                    if (!Array.isArray(persisted.winUnpriced)) persisted.winUnpriced = [];
+                    for (const u of cur.winUnpriced) {
+                        if (!persisted.winUnpriced.includes(u)) persisted.winUnpriced.push(u);
+                    }
+                }
+                persisted.lastActiveTick = Math.max(persisted.lastActiveTick || 0, cur.lastActiveTick || 0);
+                persisted.life = computeMetrics(persisted.cost, persisted.value, persisted.unpriced);
+                persisted.win = computeMetrics(persisted.winCost, persisted.winValue, persisted.winUnpriced);
+                runningActivities[id] = persisted;
             }
         }
     }
@@ -609,6 +653,8 @@ function tick() {
     if (curTickCount >= windowTicks) {
         closeWindow();
         curTickCount = 0;
+        activityStore.save(buildSavePayload());
+    } else if (activityStore.writePending()) {
         activityStore.save(buildSavePayload());
     }
 
