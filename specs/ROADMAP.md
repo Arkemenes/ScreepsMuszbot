@@ -568,3 +568,8 @@ em docs/cpu-review-2026-10-13.md; retomada/prompt em
 docs/cpu-handoff-2026-10-13.md. Próximo pacote visual/fuel/builder ainda
 não implementado. Usuário encerrou para retomar em outra sessão; sem novo
 deploy. Ganho sustentado/meta e issue permanecem abertos.
+
+## Laboratório local de simulação (0215 / ARK-318)
+
+[Spec](features/0215-local-simulation-lab/spec.md) · [Plan](features/0215-local-simulation-lab/plan.md) · [Tasks](features/0215-local-simulation-lab/tasks.md).
+P0 concluída: standalone oficial no WSL2, fixture em duas salas, 12/20/500 ticks exatos, travessia, reset/A-A, replay e GIF offline. Revisão independente e smoke/check/build isolado verdes. P1 (bundle/comandos reais e A/B) e P2 (captura oficial com cobertura) permanecem pendentes. Não altera runtime nem publica no shard oficial. Uma única issue Linear; autonomia autorizada em 28/10. Evidências e comandos em tasks e tools/simulation/README.md.
