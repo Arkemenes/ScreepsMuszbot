@@ -1,41 +1,63 @@
-# Laboratório local — prova P0 (0215 / ARK-318)
+# Laboratório local de simulação (0215 / ARK-318)
 
-Prova executável com componentes oficiais do standalone. **O bot desta etapa é uma fixture de infraestrutura, não o Muszbot.** O comando `labTravel` move um creep por duas salas adjacentes. Não importa salas oficiais nem executa ainda comandos do Muszbot; essas entregas estão em P1/P2 da spec.
+Motor de simulação standalone baseado na engine oficial do Screeps (`screeps 4.3.0`, `@screeps/engine 4.3.0`, `@screeps/driver 5.3.0`) executando em WSL2 com controlador e renderizador.
 
-## Instalação isolada no WSL2
+Permite:
+1. **Simular salas sintéticas ou oficiais:** importar salas do servidor oficial (como `W7N49`) com terreno real, todos os objetos, usuário dono e Memory.
+2. **Executar comandos de console:** simular comandos de console via mecanismo nativo `users.console` da engine Screeps, com execução pós-loop, preservando retorno, logs e erros no replay e CLI.
+3. **Mudar de bot:** rodar fixtures de teste (`console-bot.js`, `fixture.js`) ou o bundle real isolado do Muszbot (gerado via `build.cjs` sem copiar para o cliente do jogo).
+4. **Gerar Replays e GIFs/Vídeos:** exportação autossuficiente em JSON e renderização independente em GIF/mídia das salas sincronizadas.
+
+## Instalação no WSL2
 
 Requer Linux/WSL2, Node 22+, npm, Python3, make e g++. No Windows, em PowerShell na raiz:
 
 ```powershell
-rtk wsl -d Ubuntu-24.04 -- bash /mnt/c/Users/Arkemenes/Documents/code/screeps/world/ScreepsMuszbot/tools/simulation/setup.sh
+wsl -d Ubuntu-24.04 -- bash tools/simulation/setup.sh
 ```
 
-Pacotes nativos ficam em `~/.local/share/screepsmuszbot-lab/runtime`, fora do projeto Windows. `SCREEPS_LAB_RUNTIME` permite outro diretório Linux. `screeps` está fixado em 4.3.0; a instalação gera um package-lock no runtime e o replay informa versões efetivas. Guarde esse lock para reproduzir a instalação; não há garantia de dependências transitivas idênticas sem ele.
+Pacotes nativos ficam em `~/.local/share/screepsmuszbot-lab/runtime`, fora do projeto Windows.
 
-## Executar a prova
+## Uso rápido via PowerShell
 
+O script `simulate.cjs` coordena captura, build do bundle (quando solicitado), execução na engine oficial via WSL2 e renderização automática do GIF:
+
+### 1. Simular uma sala oficial com comando de console
 ```powershell
-rtk wsl -d Ubuntu-24.04 -- node --no-node-snapshot /mnt/c/Users/Arkemenes/Documents/code/screeps/world/ScreepsMuszbot/tools/simulation/run.cjs --ticks 20
-rtk python tools/simulation/render.py tools/simulation/artifacts/replay.json tools/simulation/artifacts/demo.gif
+node tools/simulation/simulate.cjs --rooms W7N49 --console "Game.rooms.W7N49.controller.level" --ticks 5 --gif tools/simulation/artifacts/w7n49.gif
 ```
 
-O renderer usa Pillow (`python -m pip install Pillow`, se necessário; testado com 12.3.0). Não carrega Node, engine, bot ou banco. Aceita `--fps 5`; nesta etapa exporta GIF. MP4 é uma extensão prevista.
+### 2. Simular spawn de creep ou ação no jogo
+```powershell
+node tools/simulation/simulate.cjs --rooms W7N49 --console "Game.spawns.Spawn1.spawnCreep([WORK, CARRY, MOVE], 'TestCreep')" --ticks 5
+```
 
-`run.cjs` aceita `--runtime`, `--ticks` (12..500), `--command labTravel` e `--out`. Cria dois mundos frescos, executa exatamente N ticks em cada, verifica travessia e execução única e compara estado físico, intents e Memory. Qualquer falha termina com status não-zero. Logs ficam nos diretórios de execução informados no replay; artefatos visuais e replay são ignorados pelo Git.
+### 3. Simular rodando o Muszbot real
+```powershell
+node tools/simulation/simulate.cjs --rooms W7N49 --bot muszbot --ticks 5
+```
 
-São utilizados storage, driver, runtime isolado, runner, processor e fase global oficiais. O backend HTTP/Steam e o launcher não são iniciados: o controlador inicia diretamente os processos necessários ao experimento. Não existe serviço exposto na rede: o storage usa socket Unix isolado. SIGINT/SIGTERM e timeouts encerram somente os processos criados pelo controlador.
+### 4. Prova técnica sintética P0 (A/A determinismo com duas salas)
+```powershell
+wsl -d Ubuntu-24.04 -- node --no-node-snapshot tools/simulation/run.cjs --ticks 20 --command labTravel
+python tools/simulation/render.py tools/simulation/artifacts/replay.json tools/simulation/artifacts/demo.gif
+```
 
-O hook aguardado `mainLoopCustomStage` registra frames após commits e incremento do tick. Assim o frame 1001 representa o mundo após executar o script do tick 1000. O comando fixture roda no início do loop do tick 1000; o receipt registra esse tick. A/A elimina apenas `meta`/`$loki` dos registros de storage, nunca `Memory.meta`.
+## Opções do `simulate.cjs` / `run.cjs`
+
+- `--rooms <lista>`: lista de 1 a 4 salas separadas por vírgula (ex: `W7N49` ou `W7N49,W8N49`). Se não existir cenário salvo, captura automaticamente da API oficial.
+- `--scenario <path>`: caminho para arquivo de cenário JSON já capturado.
+- `--console "<expr>"`: expressão JavaScript a ser executada no console da engine Screeps.
+- `--console-tick <offset>`: tick de execução do console (0-based, default 0).
+- `--console-file <path>`: arquivo JSON com lista de comandos `[{ tick, expression }]`.
+- `--bot <tipo>`: `console` (console fixture), `muszbot` (bundle real compilado), `fixture` (fixture P0).
+- `--ticks <N>`: número de ticks para simular (1..500).
+- `--gif <path>`: caminho do GIF gerado (default `tools/simulation/artifacts/simulation.gif`).
+- `--aa` ou `--compare`: roda duas execuções frescas e compara igualdade canônica de estado.
 
 ## Validação
 
 ```powershell
-rtk node tools/simulation/contracts.cjs
-rtk node test/smoke.js C:\Users\Arkemenes\Documents\code\screeps\world\ScreepsMuszbot
+node tools/simulation/contracts.cjs
+node test/smoke.js C:\Users\Arkemenes\Documents\code\screeps\world\ScreepsMuszbot
 ```
-
-Controle validado: 20 ticks, dois runs independentes, mesmas posições/IDs/hits/fadiga/Memory/intents, travessia E0S0→E1S0 e `commandCount=1`. Cenário sintético, sem hostis, mercado ou dependências de outras salas. Não mede CPU equivalente ao MMO. Não prova determinismo para cenários arbitrários.
-
-Os limites 12 e 500 também passaram na engine. `check-lifecycle.cjs` (executar com Node no WSL) testa SIGTERM e escalada para SIGKILL com processos reais. O renderer tem orçamento de120milhões de pixel-frames: use runs curtos para GIF nesta prova, não o run de500ticks inteiro.
-
-O replay inclui terrenos e frames para reexportar mídia sem manter os diretórios de logs/banco. Nunca rodar `npx grunt` para preparar esta prova: o build padrão copia para o cliente público. A integração do bundle real terá build separado.

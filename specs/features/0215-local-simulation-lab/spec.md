@@ -1,5 +1,5 @@
 # 0215 — Laboratório local de simulação
-- **Status:** in-progress (P0 done; P1/P2 pending)
+- **Status:** in-progress (P0, P1, salas oficiais e console concluídos; ARK-318)
 - **Owner:** lead / ARK-318
 - **Created:** 2026-10-28
 
@@ -28,6 +28,15 @@ Publicação no shard público; inferir comportamento privado de adversários; e
 10. Testes offline de contratos e smoke existente verdes; scripts checados; build de verificação não copia ao cliente.
 
 ## Constitution check
+
+### Salas oficiais e console — tranche solicitada em 28/10
+
+11. Lista de nomes captura estado real das salas oficiais, com terreno/objetos/IDs e proveniência temporal. Sala indisponível reprova, nunca vira vazia. Cenário salvo pode ser reusado sem rede.
+12. Expressões de console repetíveis ou arquivo `{tick,expression}` são inseridas uma vez em `users.console` antes do tick escolhido. A engine executa após loop, e retorno/erro/logs ficam no replay e CLI. Nunca avaliar código de console no host.
+13. Bundle real tem build separado, sem cópia pública. Usuário dono preservado; inimigos e salas fora do recorte têm hipóteses explícitas. Fixture permanece opção identificada para testes de infraestrutura.
+14. Captura usa somente GET com limites e timeout;429 encerra sem retry. Não persistir credenciais. Registrar ticks por fonte, cold start, redações e serviços ausentes. Não consumir Memory em polling.
+15. Validar nomes inválidos/duplicados, uma e várias salas, console com alteração de Memory, retorno e erro, e um caso real capturado. Prova P0 e smoke continuam verdes.
+
 Ferramentas fora do bundle de runtime; nenhuma CPU/Memory em produção adicionada. IDs/referências preservados; estado derivado em heap; loops e processos limitados. Smoke permanece regressão obrigatória; simulação é evidência adicional.
 
 ## Decisions

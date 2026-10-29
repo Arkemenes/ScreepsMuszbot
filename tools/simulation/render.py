@@ -29,26 +29,86 @@ def render(replay_path, output_path, fps=5):
     for state in states:
         canvas = Image.new("RGB", (width, height), "#0c1523")
         draw = ImageDraw.Draw(canvas)
+        cmd_name = (replay.get("command") or {}).get("name")
+        if not cmd_name and replay.get("commands"):
+            cmd_name = f"console: {replay['commands'][0]['expression'][:25]}"
+        elif not cmd_name:
+            cmd_name = replay.get("botKind", "simulation")
+
         draw.text((pad, 16), "SCREEPS  /  OFFICIAL ENGINE LAB", font=font, fill="#eaf0f8")
-        draw.text((pad, 44), f"Tick {state['tick']}  |  {replay['command']['name']}  |  infrastructure fixture", font=small, fill="#9bb0c9")
+        draw.text((pad, 44), f"Tick {state['tick']}  |  {cmd_name}  |  {replay.get('botKind', 'lab')}", font=small, fill="#9bb0c9")
         for index, room in enumerate(rooms):
             x0 = pad + (index % cols) * panel
             y0 = top + (index // cols) * 548
             draw.text((x0, y0 - 28), room["room"], font=font, fill="#65dbb4")
             for tile, code in enumerate(room["terrain"]):
                 x, y = x0 + tile % 50 * cell, y0 + tile // 50 * cell
-                color = "#3d4d64" if code == "1" else "#182a3a"
+                if code == "1":
+                    color = "#3d4d64"
+                elif code == "2":
+                    color = "#243825"
+                else:
+                    color = "#182a3a"
                 draw.rectangle((x, y, x + cell - 1, y + cell - 1), fill=color)
+
+            # Draw static / background structures first
             for obj in state["objects"]:
                 if obj.get("room") != room["room"]:
                     continue
+                otype = obj.get("type")
                 x = x0 + obj["x"] * cell + cell // 2
                 y = y0 + obj["y"] * cell + cell // 2
-                draw.ellipse((x-5, y-5, x+5, y+5), fill="#f4cd76", outline="white")
-                draw.text((x + 10, y - 18), obj.get("name", obj.get("type", "?")), font=small, fill="#f4cd76")
+
+                if otype == "road":
+                    draw.rectangle((x - 1, y - 1, x + 1, y + 1), fill="#4a5b6d")
+                elif otype == "rampart":
+                    draw.rectangle((x - 4, y - 4, x + 4, y + 4), outline="#40c040", width=1)
+                elif otype == "constructedWall":
+                    draw.rectangle((x - 4, y - 4, x + 4, y + 4), fill="#505a66", outline="#303840")
+                elif otype == "extension":
+                    draw.ellipse((x - 3, y - 3, x + 3, y + 3), fill="#ffe650")
+                elif otype == "link":
+                    draw.polygon([(x, y - 4), (x + 4, y), (x, y + 4), (x - 4, y)], fill="#ffee77", outline="#ffffff")
+                elif otype == "tower":
+                    draw.rectangle((x - 5, y - 5, x + 5, y + 5), fill="#ff7040", outline="#ffffff")
+                elif otype in ("storage", "terminal"):
+                    draw.rectangle((x - 6, y - 6, x + 6, y + 6), fill="#40a0ff", outline="#ffffff")
+                elif otype == "spawn":
+                    draw.ellipse((x - 7, y - 7, x + 7, y + 7), fill="#ffe650", outline="#ffffff", width=2)
+                    draw.text((x - 4, y - 6), "S", font=small, fill="#182a3a")
+                elif otype == "controller":
+                    lvl = obj.get("level", 0)
+                    draw.ellipse((x - 6, y - 6, x + 6, y + 6), fill="#50d0ff", outline="#ffffff")
+                    draw.text((x + 8, y - 8), f"RCL{lvl}", font=small, fill="#50d0ff")
+                elif otype == "source":
+                    draw.ellipse((x - 6, y - 6, x + 6, y + 6), fill="#fff050", outline="#ffffff")
+                    draw.text((x + 8, y - 8), "Source", font=small, fill="#fff050")
+                elif otype == "mineral":
+                    draw.ellipse((x - 5, y - 5, x + 5, y + 5), fill="#60e0d0", outline="#ffffff")
+                    draw.text((x + 8, y - 8), obj.get("mineralType", "Mineral"), font=small, fill="#60e0d0")
+
+            # Draw creeps and dynamic objects on top
+            for obj in state["objects"]:
+                if obj.get("room") != room["room"]:
+                    continue
+                otype = obj.get("type")
+                x = x0 + obj["x"] * cell + cell // 2
+                y = y0 + obj["y"] * cell + cell // 2
+
+                if otype in ("creep", "powerCreep"):
+                    is_pc = otype == "powerCreep"
+                    fill_col = "#ff4040" if is_pc else "#f4cd76"
+                    draw.ellipse((x - 5, y - 5, x + 5, y + 5), fill=fill_col, outline="white")
+                    name = obj.get("name", otype)
+                    draw.text((x + 8, y - 14), name[:12], font=small, fill=fill_col)
+
         memory = state.get("memory", {})
-        draw.text((pad, height - 48), f"Command executions: {memory.get('commandCount', 0)}  |  Same-world, synchronized rooms", font=small, fill="#c1cedf")
-        draw.text((pad, height - 26), "Synthetic scenario. No public-shard actions. Not a Muszbot behavior validation.", font=small, fill="#8c9fb8")
+        runtime = state.get("runtime", {})
+        console_info = runtime.get("console") or {}
+        results = console_info.get("results") or []
+        res_str = f" | Console: {', '.join(results[:2])}" if results else ""
+        draw.text((pad, height - 48), f"Tick: {state['tick']}{res_str}", font=small, fill="#c1cedf")
+        draw.text((pad, height - 26), "Official Engine Standalone Simulation. No public-shard actions.", font=small, fill="#8c9fb8")
         frames.append(canvas)
     output = Path(output_path)
     if output.suffix.lower() != ".gif":

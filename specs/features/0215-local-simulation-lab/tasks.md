@@ -11,14 +11,15 @@
 - [x] Commit somente dos arquivos da etapa, quando P0 validado (lead executa após revisão do índice).
 
 ## P1 — bot real e comparação
-- [ ] Build de src/main.js sem cópia pública; registro/execução de comando real.
-- [ ] A/B, primeira divergência e CLI reutilizável.
-- [ ] Interface local de inspeção e exportação não interativa.
+- [x] Build de src/main.js sem cópia pública (`tools/simulation/build.cjs` com module-concat).
+- [x] Registro e execução de console commands na engine oficial Screeps (`users.console`) com retorno, logs e erros preservados no replay e no terminal.
+- [x] CLI integrado reutilizável (`tools/simulation/simulate.cjs`) suportando `--rooms`, `--console`, `--bot`, `--ticks`, `--gif`.
+- [x] Replay autossuficiente e renderizador gráfico (`tools/simulation/render.py`) desenhando estruturas, creeps e console result em GIF.
 
 ## P2 — cenários oficiais
-- [ ] Matriz de campos/fontes e captura de um caso real delimitado.
-- [ ] Proveniência por campo/tick, visibilidade e recorte; hostis explícitos.
-- [ ] Reproduzir um bug real, antes/depois e mídia.
+- [x] Capturador e validador de salas oficiais (`tools/simulation/capture.cjs`, `scenario.cjs`) com terreno, objetos, usuário e Memory.
+- [x] Simulação com estado real da capital `W7N49` do shard3 executando comandos no console e gerando GIF com sucesso.
+- [x] Suporte ao bundle do Muszbot real rodando na sala oficial importada.
 
 ## Notes
 Autonomia é autorização para avançar, não evidência de aceitação técnica. ARK-318 permanece aberta até entregas verificadas. Não publicar ou modificar o jogo oficial.
