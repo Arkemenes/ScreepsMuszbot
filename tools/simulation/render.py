@@ -73,6 +73,22 @@ def render(replay_path, output_path, fps=5):
                     draw.rectangle((x - 5, y - 5, x + 5, y + 5), fill="#ff7040", outline="#ffffff")
                 elif otype in ("storage", "terminal"):
                     draw.rectangle((x - 6, y - 6, x + 6, y + 6), fill="#40a0ff", outline="#ffffff")
+                    store_energy = (obj.get("store") or {}).get("energy", 0)
+                    if store_energy > 0:
+                        draw.text((x + 8, y - 8), f"{store_energy//1000}k", font=small, fill="#40a0ff")
+                elif otype == "ruin":
+                    draw.rectangle((x - 6, y - 6, x + 6, y + 6), fill="#803020", outline="#ff5030")
+                    store_energy = (obj.get("store") or {}).get("energy", 0)
+                    draw.text((x + 8, y - 8), f"Ruin:{store_energy//1000}k", font=small, fill="#ff5030")
+                elif otype == "constructionSite":
+                    st = obj.get("structureType", "site")
+                    draw.rectangle((x - 5, y - 5, x + 5, y + 5), outline="#ffff50", width=1)
+                    draw.text((x + 8, y - 8), f"site:{st[:4]}", font=small, fill="#ffff50")
+                elif otype in ("energy", "resource"):
+                    amount = obj.get("energy") or obj.get("amount") or 0
+                    draw.ellipse((x - 4, y - 4, x + 4, y + 4), fill="#ffe650", outline="#ffffff")
+                    if amount >= 1000:
+                        draw.text((x + 6, y - 6), f"{amount//1000}k", font=small, fill="#ffe650")
                 elif otype == "spawn":
                     draw.ellipse((x - 7, y - 7, x + 7, y + 7), fill="#ffe650", outline="#ffffff", width=2)
                     draw.text((x - 4, y - 6), "S", font=small, fill="#182a3a")

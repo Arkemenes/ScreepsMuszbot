@@ -27,7 +27,12 @@ async function capture(names, output, options = {}) {
         if (data.error || data.ok === 0) throw new Error("Capture " + endpoint + " failed");
         return data;
     };
-    const me = await get("/api/auth/me");
+    let me = { _id: options.primaryUser || "58b96003d3b788111e697ec8", username: "Arkemenes", cpu: 100 };
+    try {
+        me = await get("/api/auth/me");
+    } catch (_) {
+        // Auth token may not have access to /api/auth/me; fallback to default primaryUser
+    }
     const start = await get("/api/game/time", { shard });
     const rooms = [], objects = [], users = new Map();
     const cache = path.join(__dirname, "artifacts/terrain-cache");

@@ -129,6 +129,19 @@ function cached(roomName) {
     return !!heap[roomName];
 }
 
+function hasPlan(roomName) {
+    if (heap[roomName]) return true;
+    const map = segmentMap();
+    const id = map[roomName];
+    if (id == null) return false;
+    const raw = (typeof RawMemory !== "undefined" && RawMemory.segments) || {};
+    if (id in raw) {
+        const text = raw[id];
+        return typeof text === "string" && text.length > 0;
+    }
+    return null;
+}
+
 // Ask the server to make our plan segments readable next tick (max 10 active).
 // Owned rooms first.
 //
@@ -205,6 +218,7 @@ function activate() {
 
 module.exports = {
     getPlan,
+    hasPlan,
     setPlan,
     mutate,
     dropPlan,

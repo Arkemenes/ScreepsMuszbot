@@ -132,6 +132,14 @@ function planCity(room, opts) {
     }
 
     if (Memory.rooms[room.name].planned) {
+        if (!opts.preview && planStore.hasPlan(roomName) === false) {
+            console.log(
+                "[architect] " + roomName + ": plan segment is empty, clearing planned flag to rebuild"
+            );
+            delete Memory.rooms[roomName].planned;
+            delete Memory.rooms[roomName].planStep;
+            return;
+        }
         return;
     }
 
@@ -571,7 +579,7 @@ function createConstructionSites(room) {
     const bump = (t) => (counts[t] = (counts[t] || 0) + 1);
     for (const s of roomCache.structures(room)) {
         have.add(s.pos.x + ":" + s.pos.y + ":" + s.structureType);
-        if (s.my || !s.owner) bump(s.structureType);
+        if (s.my || !s.owner || s.structureType === STRUCTURE_STORAGE) bump(s.structureType);
     }
     for (const s of current) {
         have.add(s.pos.x + ":" + s.pos.y + ":" + s.structureType);
