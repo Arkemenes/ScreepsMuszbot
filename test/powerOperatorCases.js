@@ -41,6 +41,10 @@ module.exports = function (project, assert) {
         const name = created.length && created[0][0];
         assert(created.length === 1 && created[0][1] === "operator" && Memory.powerCreeps[name].managed && Memory.powerCreeps[name].home === "PR",
             "0150 operator safe lifecycle: a free GPL level and the open gate create one managed operator at home");
+        assert(name === "Smooth Operator", "0214 smooth name: the first operator is Smooth Operator (got " + name + ")");
+        Game.powerCreeps[name] = { level: 0 };
+        assert(op.operatorName() === "Smoooth Operator", "0214 smooth name: each extra operator adds one o (got " + op.operatorName() + ")");
+        delete Game.powerCreeps[name];
 
         const calls = [];
         const pc = { name, level: 0, powers: {}, ticksToLive: undefined, spawnCooldownTime: Date.now() + 60000, room,

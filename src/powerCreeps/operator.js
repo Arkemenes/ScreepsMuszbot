@@ -25,6 +25,17 @@ function mem() {
     return Memory.powerCreeps;
 }
 
+// 0214: "Smooth Operator", "Smoooth Operator", ... - one extra "o" per operator already tracked
+// or alive. The first name not taken by Game.powerCreeps or Memory.powerCreeps wins, so stale
+// leftovers can never make PowerCreep.create collide.
+function operatorName() {
+    for (let index = 1; index <= 200; index++) {
+        const name = "Sm" + "o".repeat(index + 1) + "th Operator";
+        if (!(Game.powerCreeps && Game.powerCreeps[name]) && !mem()[name]) return name;
+    }
+    return null;
+}
+
 function freeLevels() {
     const gpl = Game.gpl && Game.gpl.level || 0;
     let used = 0;
@@ -87,8 +98,8 @@ function manage() {
     const home = p && p.home ? Game.rooms[p.home] : null;
     if (home && p.open) {
         if (!managed.length && typeof PowerCreep !== "undefined" && PowerCreep.create) {
-            const name = "operator-" + Game.time.toString(36);
-            const status = PowerCreep.create(name, typeof POWER_CLASS !== "undefined" ? POWER_CLASS.OPERATOR : "operator");
+            const name = operatorName();
+            const status = name === null ? null : PowerCreep.create(name, typeof POWER_CLASS !== "undefined" ? POWER_CLASS.OPERATOR : "operator");
             if (status === OK) { mem()[name] = { managed: true, home: home.name, created: Game.time }; console.log("[power] operador " + name + " criado (casa " + home.name + ")"); }
         } else {
             for (const name of managed) {
@@ -212,4 +223,4 @@ global.powerOperator = () => JSON.stringify({ freeLevels: freeLevels(), home: (h
 
 function resetPlan() { planCache = null; }
 
-module.exports = { manage, run, nextPower, freeLevels, homeRoom, status, resetPlan };
+module.exports = { manage, run, nextPower, freeLevels, homeRoom, status, operatorName, resetPlan };
