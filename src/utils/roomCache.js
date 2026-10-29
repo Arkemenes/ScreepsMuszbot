@@ -135,8 +135,19 @@ function structuresInRange(room, pos, range) {
     return out;
 }
 
+// Highway deposits (commodities: silicon, metal, biomass, mist), one find per tick.
+function deposits(room) {
+    const s = slot(room);
+    if (!s.deposits) {
+        const findDeposits = global.FIND_DEPOSITS || 122;
+        s.deposits = typeof room.find === "function" ? room.find(findDeposits) : [];
+    }
+    return s.deposits;
+}
+
 module.exports = {
     sources,
+    deposits,
     foreignCreeps,
     mySpawns,
     structuresInRange,

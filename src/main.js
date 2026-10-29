@@ -533,6 +533,8 @@ module.exports.loop = function () {
             if (energyFlow.enabled()) guard("stats.energyFlow", () => energyFlow.tick());
             // ROADMAP 0213 C: Activity ROI
             if (activity.enabled()) guard("stats.activityRoi", () => activity.tick());
+            // ROADMAP 0212: Highway intel maintenance
+            guard("stats.highwayIntel", () => require("./utils/highwayIntel").tick());
             // ROADMAP 0155: one classification per lab and tick for labReport()
             guard("labReport", () => require("./utils/labReport").observe());
             // ROADMAP 0163: terminal cooldown share for terminalReport() (freight comes from terminalOps)

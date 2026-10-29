@@ -19477,5 +19477,6 @@ require("./energyFlowCases")(PROJECT, assert);
 require("./activityRoiCases")(PROJECT, assert);
 // Activity ROI & planStore persistence integration test
 require("./activityPersistIntegrationCases")(PROJECT, assert);
+require("./highwayResourceCases")(PROJECT, assert);
 // ROADMAP 0215: isolated official-engine laboratory contracts.
 require("./simulationLabCases")(PROJECT, assert);

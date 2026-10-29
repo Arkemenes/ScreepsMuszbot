@@ -28,6 +28,7 @@
 const observerUtil = require("../utils/observer");
 const config = require("../utils/config");
 const cpuTier = require("../utils/cpuTier");
+const routing = require("../utils/routing");
 
 // --- console: observe(roomName, ticks=10) -------------------------------
 // Keeps an owned observer in range pointed at roomName for `ticks` ticks -
@@ -181,6 +182,54 @@ function explorePriority(observers) {
 // are cheap (bounded by pending request count, not room count) and the
 // player is actively waiting on them.
 let exploreTick = -1;
+// ROADMAP 0212: highway scan shares the global observer budget without starving
+// layout or visual console requests. Scans highway rooms within observer range.
+function highwayScan(observers) {
+    const range = typeof OBSERVER_RANGE === "number" ? OBSERVER_RANGE : 10;
+    const maxRange = config.get("highway.observerRange", range);
+    let best = null;
+    let bestScore = -Infinity;
+    let bestObserver = null;
+    const seen = {};
+
+    for (const obs of observers) {
+        if (!obs || !obs.room) continue;
+        const [ox, oy] = roomNameToXY(obs.room.name);
+        for (let dx = -maxRange; dx <= maxRange; dx++) {
+            for (let dy = -maxRange; dy <= maxRange; dy++) {
+                const roomName = xyToRoomName(ox + dx, oy + dy);
+                if (seen[roomName]) continue;
+                seen[roomName] = true;
+                if (!routing.isHighwayRoom(roomName)) continue;
+                const mem = Memory.rooms && Memory.rooms[roomName];
+                if (!mem || !mem.lastVisit) {
+                    obs.observeRoom(roomName);
+                    return true;
+                }
+                const staleness = Game.time - mem.lastVisit;
+                if (staleness > bestScore) {
+                    bestScore = staleness;
+                    best = roomName;
+                    bestObserver = obs;
+                }
+            }
+        }
+    }
+    if (!best || !bestObserver) return false;
+    bestObserver.observeRoom(best);
+    return true;
+}
+
+let highwayTick = -1;
+function throttledHighwayScan(observers) {
+    if (!config.get("highway.intel.enabled", true)) return false;
+    const interval = cpuTier.scaled("highway.observeInterval", 20);
+    if (interval > 1 && Game.time - highwayTick < interval) return false;
+    const acted = highwayScan(observers);
+    if (acted) highwayTick = Game.time;
+    return acted;
+}
+
 function throttledExplore(observers) {
     const interval = cpuTier.scaled("observer.exploreInterval", 10);
     if (interval > 1 && Game.time - exploreTick < interval) return false;
@@ -205,6 +254,7 @@ var observer = {
             // exactly as before ROADMAP 0056, no coordination overhead.
             if (serveLayoutRequests([structure])) return;
             if (serveObserveRequests([structure])) return;
+            if (throttledHighwayScan([structure])) return;
             throttledExplore([structure]);
             return;
         }
@@ -217,6 +267,7 @@ var observer = {
         observedThisTick =
             serveLayoutRequests(observers) ||
             serveObserveRequests(observers) ||
+            throttledHighwayScan(observers) ||
             throttledExplore(observers);
     },
 };
@@ -226,3 +277,6 @@ module.exports = observer;
 module.exports.roomNameToXY = roomNameToXY;
 module.exports.xyToRoomName = xyToRoomName;
 module.exports.expireLayoutRequests = expireLayoutRequests;
+module.exports.throttledHighwayScan = throttledHighwayScan;
+module.exports.highwayScan = highwayScan;
+module.exports.resetHighwayTick = function () { highwayTick = -1; };

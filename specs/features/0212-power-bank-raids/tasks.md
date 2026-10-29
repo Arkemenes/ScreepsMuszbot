@@ -9,39 +9,45 @@ Critérios de aceitação referenciados como `(AC#)` conforme definidos em `spec
 
 ## Tranche 0 — Reconciliação e Fundamentos
 
-- [ ] 0.1 Reconciliar premissas de highway, constantes de depósitos e revisões do lead
+- [x] 0.1 Reconciliar premissas de highway, constantes de depósitos e revisões do lead
   - Reconciliar premissas de spawn de depósitos: verificar comportamento de spawn em salas de highway ($x \pmod{10} = 0 \lor y \pmod{10} = 0$) e interseções no código/documentação do Screeps.
   - Reconciliar constantes oficiais de depósitos: `DEPOSIT_EXHAUST_MULTIPLIER = 0.001`, `DEPOSIT_EXHAUST_POW = 1.2`, `DEPOSIT_DECAY_TIME = 50000`, e rendimento de 1 recurso por tick por parte `WORK`.
   - Reconciliar dimensionamento de power bank com margem de cura real: `healMargin = 1.25` sobre o equilíbrio (razão 1,56 `HEAL` por `ATTACK`), duo padrão com 16 ATTACK + 16 MOVE e 25 HEAL + 25 MOVE, força de 4 duos ($1.920$ DPS, $\sim 1.042$ ticks para matar, $\sim 38.400$ energia de combate).
   - Reconciliar precificação de energia em créditos a valor de mercado (~35 cr/energia), portal de payback $\le 90$ dias (0210) e cálculo de ROI em créditos (0213 C).
   - Reconciliar entrega de commodities no Storage/Terminal sem duplicação da lógica fabril do `craftPlanner.js` e `resourcePolicy.js`.
   - Reconciliar persistência em `_highwayOps` no `planStore.js` e atividade `highway:<kind>:<room>` em `src/utils/activity.js`.
-  - verify: conferência cruzada entre `inputs/scout-code-map.md`, `spec.md` e `plan.md`
+  - **Achados da reconciliação (0.1):**
+    - *Spawns e corredores:* Power banks e depósitos surgem unicamente em highways ($x \pmod{10} = 0 \lor y \pmod{10} = 0$), validados por `routing.isHighwayRoom(roomName)` (`src/utils/routing.js:186-190`). Fora de highway, qualquer estrutura ou depósito é ignorado pelo intel de highway.
+    - *Observer e cadência:* `OBSERVER_RANGE = 10` salas lineares. O império compartilha rigorosamente a cota global de 1 sala observada por tick (`src/structures/observer.js:18-26,195-220`). Varredura de highway roda sob cadência `highway.observeInterval` (default 20 ticks) com prioridade inferior a requisições de layout (`serveLayoutRequests`) e console visual (`serveObserveRequests`), nunca as deixando famintas.
+    - *Filtro em `src/rooms/intel.js`:* `intel.js:102-105` filtra explicitamente `s.structureType != STRUCTURE_POWER_BANK` do scan de `FIND_HOSTILE_STRUCTURES`. Esse filtro é preservado intacto. `intel.js` não buscava `FIND_DEPOSITS`. Gancho de observação `highwayIntel.observeRoom(room)` registra bancos e depósitos sem poluir estruturas inimigas.
+    - *Tiles adjacentes livres:* Calculados via `Room.Terrain` / `room.getTerrain()`, checando os 8 vizinhos com coordenadas $1 \le nx, ny \le 48$. Um tile é livre se `(terrain.get(nx, ny) & TERRAIN_MASK_WALL) === 0`.
+    - *Constantes no runtime:* Oficial: `FIND_DEPOSITS = 122`, `DEPOSIT_EXHAUST_MULTIPLIER = 0.001`, `DEPOSIT_EXHAUST_POW = 1.2`, `DEPOSIT_DECAY_TIME = 50000`, `HARVEST_DEPOSIT_POWER = 1`, `POWER_BANK_HITS = 2000000`, `POWER_BANK_DECAY = 5000`, `POWER_BANK_HIT_BACK = 0.5`. Em `test/smoke.js`, `FIND_DEPOSITS` e constantes de depósito não estão no mapa global inicial; `highwayIntel.js` e a suíte offline usam fallbacks seguros (`global.FIND_DEPOSITS || 122`, etc.).
+  - verify: conferência cruzada entre `inputs/scout-code-map.md`, `spec.md` e `plan.md` [OK]
 
 ---
 
 ## Tranche 1 — Intel e Varredura de Highways
 
-- [ ] 1.1 Configuração modular de highway em `src/utils/config.js` `(AC27)`
+- [x] 1.1 Configuração modular de highway em `src/utils/config.js` `(AC27)`
   - Adicionar configurações sob `highway.powerBanks.*` e `highway.deposits.*` com flags mestres desligadas por padrão (`false`).
   - Incluir `phase` (1), `maxDistance` (4), `observeInterval` (20), `safetyMarginTicks` (100).
   - Definir defaults de power bank: `minPower` (3000), `healMargin` (1.25), `maxActive` (1), `budgetEnergyCap` (60000).
   - Definir defaults de depósitos: `maxCooldown` (100), `minProfitMargin` (1.20), `maxActive` (1), `budgetEnergyCap` (25000).
   - Preservar aliases de leitura para a chave legada `power.raid.*`.
-  - verify: `node --check src/utils/config.js`
-- [ ] 1.2 Módulo de intel dedicado `src/utils/highwayIntel.js` `(AC1, AC2, AC3)`
+  - verify: `node --check src/utils/config.js` [OK]
+- [x] 1.2 Módulo de intel dedicado `src/utils/highwayIntel.js` `(AC1, AC2, AC3)`
   - Implementar abstração de fonte de recursos (`powerBank` e `deposit`).
   - Extrair dados ao avistar alvos: `id`, `kind`, `resource`, `hits` ou `cooldown`, `ticksToDecay`, coordenadas exatas e tiles adjacentes transitáveis (`freeTiles`).
   - Implementar filtro de highway ($x \pmod{10} = 0 \lor y \pmod{10} = 0$) e ignorar alvos fora de corredores.
   - Implementar purga de fontes decaídas, bancos destruídos e depósitos com cooldown excedente a `maxCooldown`.
-  - verify: `node --check src/utils/highwayIntel.js` · smoke `"0212 intel: observer records resource sources with kind, resource, decay, pos, and free adjacent tiles without creating new room.find per tick"`, `"0212 intel: resource sources are detected only in highway rooms and filtered out of enemyStructures in intel.js"`, `"0212 intel: stale or decayed sources are pruned from intel and candidate list"`
-- [ ] 1.3 Gancho de observação em `src/structures/observer.js` e `src/rooms/intel.js` `(AC1, AC4)`
+  - verify: `node --check src/utils/highwayIntel.js` · smoke `"0212 intel: observer records resource sources with kind, resource, decay, pos, and free adjacent tiles without creating new room.find per tick"`, `"0212 intel: resource sources are detected only in highway rooms and filtered out of enemyStructures in intel.js"`, `"0212 intel: stale or decayed sources are pruned from intel and candidate list"` [OK]
+- [x] 1.3 Gancho de observação em `src/structures/observer.js` e `src/rooms/intel.js` `(AC1, AC4)`
   - Em `observer.js`: agendar observação de highway a cada `observeInterval` quando não houver requisições de layout ou console pendentes.
   - Em `intel.js`: acionar `highwayIntel.observeRoom(room)` ao ter visão de highway, varrendo `FIND_DEPOSITS` e estruturas neutras sem poluir `FIND_HOSTILE_STRUCTURES`.
-  - verify: `node --check src/structures/observer.js src/rooms/intel.js` · smoke `"0212 intel: highway scan shares the global observer budget without starving layout or visual requests"`
-- [ ] 1.4 Suíte de testes de intel em `test/highwayResourceCases.js`
+  - verify: `node --check src/structures/observer.js src/rooms/intel.js` · smoke `"0212 intel: highway scan shares the global observer budget without starving layout or visual requests"` [OK]
+- [x] 1.4 Suíte de testes de intel em `test/highwayResourceCases.js`
   - Criar bateria de testes offline para detecção de power banks e depósitos, contagem de tiles livres e purga de expirados.
-  - verify: `node --check test/highwayResourceCases.js`
+  - verify: `node --check test/highwayResourceCases.js` [OK]
 
 ---
 

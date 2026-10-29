@@ -1213,6 +1213,34 @@ const defaults = {
             checkTicks: 25,
         },
     },
+    // ROADMAP 0212 (utils/highwayIntel, utils/highwayPlanner, rooms/highwayOps):
+    // collection of highway resources (power banks and deposits).
+    // Operations default to false; phase 1 is detection & intel only.
+    highway: {
+        phase: 1,
+        maxDistance: 4,
+        observeInterval: 20,
+        safetyMarginTicks: 100,
+        intel: {
+            enabled: true,
+            ttl: 5000,
+            maxRecords: 30,
+        },
+        powerBanks: {
+            enabled: false,
+            minPower: 3000,
+            healMargin: 1.25,
+            maxActive: 1,
+            budgetEnergyCap: 60000,
+        },
+        deposits: {
+            enabled: false,
+            maxCooldown: 100,
+            minProfitMargin: 1.20,
+            maxActive: 1,
+            budgetEnergyCap: 25000,
+        },
+    },
     // ROADMAP 0145: optional live comparison of a pure reference decision with the
     // candidate that actually acts. Off by default; capped per tick (utils/shadowBudget.js).
     shadow: {
@@ -1360,26 +1388,77 @@ function overlayEntries() {
     return out;
 }
 
+// ROADMAP 0212: read aliases for legacy power.raid.* paths mapping to highway.powerBanks.*
+const legacyAliases = {
+    "power.raid.enabled": "highway.powerBanks.enabled",
+    "power.raid.minPower": "highway.powerBanks.minPower",
+    "power.raid.healMargin": "highway.powerBanks.healMargin",
+    "power.raid.maxActive": "highway.powerBanks.maxActive",
+    "power.raid.budgetEnergyCap": "highway.powerBanks.budgetEnergyCap",
+    "power.raid.maxDistance": "highway.maxDistance",
+    "power.raid.phase": "highway.phase",
+};
+const canonicalToLegacy = {};
+for (const legacy in legacyAliases) {
+    canonicalToLegacy[legacyAliases[legacy]] = legacy;
+}
+
+function resolveSegments(path) {
+    return segmentCache[path] || (segmentCache[path] = path.split("."));
+}
+
 function get(path, fallback, roomName) {
     if (overlayCount) {
         const entry = overlayOf(path, roomName);
         if (entry) return entry.value;
+        const aliasPath = legacyAliases[path] || canonicalToLegacy[path];
+        if (aliasPath) {
+            const aliasEntry = overlayOf(aliasPath, roomName);
+            if (aliasEntry) return aliasEntry.value;
+        }
     }
-    const segments = segmentCache[path] || (segmentCache[path] = path.split("."));
+    const segments = resolveSegments(path);
     const override = walk(Memory.settings, segments);
     if (override !== undefined) return override;
+
+    const aliasPath = legacyAliases[path] || canonicalToLegacy[path];
+    if (aliasPath) {
+        const aliasOverride = walk(Memory.settings, resolveSegments(aliasPath));
+        if (aliasOverride !== undefined) return aliasOverride;
+    }
+
     const def = walk(defaults, segments);
     if (def !== undefined) return def;
+
+    if (aliasPath) {
+        const aliasDef = walk(defaults, resolveSegments(aliasPath));
+        if (aliasDef !== undefined) return aliasDef;
+    }
+
     return fallback;
 }
 
 // the base value (Memory.settings, else defaults) - what get() returns without any overlay
 function base(path, fallback) {
-    const segments = segmentCache[path] || (segmentCache[path] = path.split("."));
+    const segments = resolveSegments(path);
     const override = walk(Memory.settings, segments);
     if (override !== undefined) return override;
+
+    const aliasPath = legacyAliases[path] || canonicalToLegacy[path];
+    if (aliasPath) {
+        const aliasOverride = walk(Memory.settings, resolveSegments(aliasPath));
+        if (aliasOverride !== undefined) return aliasOverride;
+    }
+
     const def = walk(defaults, segments);
-    return def !== undefined ? def : fallback;
+    if (def !== undefined) return def;
+
+    if (aliasPath) {
+        const aliasDef = walk(defaults, resolveSegments(aliasPath));
+        if (aliasDef !== undefined) return aliasDef;
+    }
+
+    return fallback;
 }
 
 module.exports = { get, defaults, base, setOverlay, clearOverlay, overlayOf, overlayEntries };

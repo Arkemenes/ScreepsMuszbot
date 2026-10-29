@@ -3,6 +3,7 @@ const roomCache = require("../utils/roomCache");
 const transitSafety = require("../utils/transitSafety");
 const keeperTransit = require("../utils/keeperTransit");
 const mapExits = require("../utils/mapExits");
+const highwayIntel = require("../utils/highwayIntel");
 
 const STALE_COUNTERS = [
     "numberOfDefenders", "numberOfUpgraders", "numberOfBuilders", "numberOfMiners",
@@ -81,6 +82,7 @@ function getIntel(room) {
     // every reader treats a missing enemies/enemyStructures/numberOfTowers/hasInvaderCore as 0/false
     mem.enemies = hostiles.length || undefined;
     keeperTransit.observe(room);
+    highwayIntel.observeRoom(room);
     if (room.controller && room.controller.my) {
         mem.defenseActive = hostiles.length > 0;
     }
