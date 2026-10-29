@@ -37,8 +37,9 @@ function bindSegment(id) {
     boundId = Number.isInteger(id) ? id : null;
 }
 
+// stays bound after the restore resolved: a bound segment is what lets save() write (energyReportStore pattern)
 function wantsActive() {
-    return enabled() && !state.resolved;
+    return enabled();
 }
 
 function writePending() {

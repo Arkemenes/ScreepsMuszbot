@@ -369,6 +369,16 @@ module.exports = function (project, assert) {
             );
         }
 
+        // --- store stays active after its restore resolved (regression: nothing was ever saved live) ---
+        {
+            const r = rig({ enabled: true, windowTicks: 5 });
+            Game.time = 1000;
+            r.flow.tick(); // polls the (empty) segment: restore resolves
+            assert(r.store.resolved(), "0213B persist: the empty segment resolves the restore");
+            assert(r.store.wantsActive() === true,
+                "0213B persist: wantsActive stays true after the restore resolved (else planStore unbinds the segment and no save can ever run)");
+        }
+
         // --- spawnCreep hook: books the body cost, ignores dryRun -------------------------------
         {
             if (!global.StructureSpawn) global.StructureSpawn = class StructureSpawn extends OwnedStructure {};

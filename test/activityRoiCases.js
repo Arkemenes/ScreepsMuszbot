@@ -369,6 +369,16 @@ module.exports = function (project, assert) {
             );
         }
 
+        // --- C9b: the store stays active after its restore resolved (planStore keeps the segment bound) ---
+        {
+            const r = rig();
+            Game.time = 1000;
+            r.act.tick(); // polls the (empty) segment: restore resolves
+            assert(r.store.resolved(), "0213C persist: the empty segment resolves the restore");
+            assert(r.store.wantsActive() === true,
+                "0213C persist: wantsActive stays true after the restore resolved (else planStore unbinds the segment and no save can ever run)");
+        }
+
         // --- C9: Persist across heap reset and global reset ------------------------------------
         {
             const r = rig({ enabled: true, windowTicks: 2, closedMax: 5 });
