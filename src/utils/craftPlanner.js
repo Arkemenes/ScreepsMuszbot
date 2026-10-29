@@ -415,8 +415,10 @@ function scan() {
 // hundreds to thousands of ticks (reactions, deals), so a step noticed up to 10 ticks late
 // costs nothing, while advancing every chain every tick was ~0.3 CPU/tick (cpuTop 2026-10-03).
 let lastChainTick = null;
+let lastPolicyTick = null;
 function tick() {
     const chainInterval = config.get("craft.tickInterval", 10);
+    const policyInterval = config.get("craft.policyTickInterval", 5);
     const active = memory().active;
     require("./craftLedger").tick();
     const policyActive = Object.keys(active).some((key) => {
@@ -424,8 +426,10 @@ function tick() {
         return item && item.policy && chain.state === "working";
     });
     const maintenanceDue = chainInterval <= 1 || cadence.due(lastChainTick, chainInterval);
-    if (policyActive || maintenanceDue) {
+    const policyDue = policyActive && (policyInterval <= 1 || cadence.due(lastPolicyTick, policyInterval));
+    if (policyDue || maintenanceDue) {
         if (maintenanceDue) lastChainTick = Game.time;
+        if (policyDue) lastPolicyTick = Game.time;
         cpuMeter.span("craft.chains", () => craftChain.tick({ policyOnly: !maintenanceDue, maintenance: maintenanceDue }));
     }
     const mem = memory();
@@ -507,4 +511,4 @@ global.craftCancel = (roomName) => {
     return ok;
 };
 
-module.exports = { tick, scan, resetLog() { lastLogSignature = null; scansSinceDiscardLog = 0; Object.keys(openFailLogged).forEach((k) => delete openFailLogged[k]); }, viability, operatorActive, buildContext, productsFor, memory, resetScan() { lastScanTick = null; } };
+module.exports = { tick, scan, resetLog() { lastLogSignature = null; scansSinceDiscardLog = 0; Object.keys(openFailLogged).forEach((k) => delete openFailLogged[k]); }, viability, operatorActive, buildContext, productsFor, memory, resetScan() { lastScanTick = null; lastChainTick = null; lastPolicyTick = null; } };

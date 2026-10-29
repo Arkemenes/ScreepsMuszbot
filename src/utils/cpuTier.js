@@ -44,8 +44,15 @@ function raw(bucket, t) {
 // next tier came back, and it drained straight back under edge - h (live: a 725..1250
 // sawtooth on 2026-10-24, then 2750..3250 once critical was gated). No published window =
 // stay put. Moving down is never held.
-function headroomAllowsExit() {
-    const h = config.get("cpu.bands.exitHeadroom", null);
+function headroomAllowsExit(from) {
+    const hConfig = config.get("cpu.bands.exitHeadroom", null);
+    if (hConfig === null || hConfig === undefined) return true;
+    let h;
+    if (typeof hConfig === "object" && hConfig !== null) {
+        h = from && hConfig[from] !== undefined ? hConfig[from] : hConfig.default;
+    } else {
+        h = Number(hConfig);
+    }
     if (h === null || h === undefined || !(Number(h) >= 0)) return true;
     const snap = require("./cpuMeter").snapshot();
     return !!snap && Number.isFinite(snap.used) && snap.used <= Game.cpu.limit - Number(h);
@@ -67,7 +74,7 @@ function band() {
         // move only as far as the band the bucket clears with the margin
         if (up ? BANDS.indexOf(shifted) > BANDS.indexOf(current) : BANDS.indexOf(shifted) < BANDS.indexOf(current)) current = shifted;
     }
-    if (from && BANDS.indexOf(current) > BANDS.indexOf(from) && !headroomAllowsExit()) current = from;
+    if (from && BANDS.indexOf(current) > BANDS.indexOf(from) && !headroomAllowsExit(from)) current = from;
     bandTick = Game.time;
     return current;
 }

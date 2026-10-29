@@ -75,6 +75,8 @@ const defaults = {
         operatedStallTicks: 300,
         // chains advance on a grid of N ticks (utils/cadence): their states last hundreds of ticks
         tickInterval: 10,
+        // policy-active chains advance on this grid (labs/factories have multi-tick cooldowns)
+        policyTickInterval: 5,
         // test por padrão: só loga candidatos/descartes, nunca compra nem
         // produz. false liga a execução (Memory.settings.craft.test = false).
         test: true,
@@ -1066,9 +1068,9 @@ const defaults = {
         // ROADMAP 0162: bucket bands (utils/cpuTier). critical < critical, low < low,
         // full >= full, normal in between; hysteresis = margin to cross an edge
         // exitHeadroom (ROADMAP 0201): moving up a band also needs the last 60-tick script
-        // average this far under the limit (covers the ~2 CPU the engine spends after the
-        // script); null turns the gate off
-        bands: { critical: 1000, low: 3000, full: 9500, hysteresis: 250, exitHeadroom: 3 },
+        // average this far under the limit (covers the ~2.65 CPU residual and Tier 2 load);
+        // per-band map or scalar number; null turns the gate off
+        bands: { critical: 1000, low: 3000, full: 9500, hysteresis: 250, exitHeadroom: { critical: 3, low: 5, default: 3 } },
         // tier per guard() label prefix: critical runs T0, low T0-1, normal T0-2, full T0-3.
         // A label missing here runs as T0 (never switched off by omission).
         tiers: {

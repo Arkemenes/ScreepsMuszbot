@@ -11283,6 +11283,9 @@ Game.rooms.W1N2 = { name: "W1N2", controller: { my: false } };
             const lowUpBusy = tier.band();
             meterMod.snapshot = () => ({ used: 16 });
             Game.cpu.bucket = 5000; Game.time++;
+            const lowUpStillBusy = tier.band();
+            meterMod.snapshot = () => ({ used: 14 });
+            Game.cpu.bucket = 5000; Game.time++;
             const lowUpQuiet = tier.band();
             meterMod.snapshot = () => ({ used: 25 });
             Game.cpu.bucket = 2000; Game.time++;
@@ -11290,9 +11293,9 @@ Game.rooms.W1N2 = { name: "W1N2", controller: { my: false } };
             meterMod.snapshot = realSnap;
             Game.cpu.limit = savedLimit;
             assert(busy === "critical>critical" && quiet === "critical>low" && noWindow === "critical>critical" &&
-                fresh === "low" && lowUpBusy === "low" && lowUpQuiet === "normal" && downBusy === "low",
+                fresh === "low" && lowUpBusy === "low" && lowUpStillBusy === "low" && lowUpQuiet === "normal" && downBusy === "low",
                 "0201: the band moves up only with exitHeadroom under the limit, and always moves down (" +
-                [busy, quiet, noWindow, fresh, lowUpBusy, lowUpQuiet, downBusy].join(" ") + ")");
+                [busy, quiet, noWindow, fresh, lowUpBusy, lowUpStillBusy, lowUpQuiet, downBusy].join(" ") + ")");
             assert(tier.tierOf("market") === 2,
                 "0201: market (unfiltered getAllOrders) is tier 2, off in the critical and low bands");
         }

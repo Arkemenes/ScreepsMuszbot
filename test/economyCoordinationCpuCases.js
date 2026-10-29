@@ -128,9 +128,9 @@ module.exports = function (project, assert) {
             delete require.cache[plannerPath];
             const planner = require(plannerPath);
             for (let i = 0; i <= 10; i++) { Game.time = 199400000 + i; planner.tick(); }
-            assert(calls.length === 11 && calls.filter((c) => c.maintenance).length === 2 &&
-                calls.filter((c) => c.policyOnly).length === 9,
-                "ARK-128: per-tick lab execution does not promote all-chain maintenance to every tick (" + JSON.stringify(calls) + ")");
+            assert(calls.length === 3 && calls.filter((c) => c.maintenance).length === 2 &&
+                calls.filter((c) => c.policyOnly).length === 1,
+                "ARK-128: lab policy execution runs on policy cadence (5 ticks) without promoting maintenance (" + JSON.stringify(calls) + ")");
             const provisional = Memory.craft.lastScanTick;
             ready = true; Game.time++; planner.tick();
             assert(Memory.craft.lastScanTick === Game.time && Game.time - provisional < 300,
