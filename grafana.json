@@ -9951,6 +9951,619 @@
             "version": "13.2.1"
           }
         }
+      },
+      "panel-374": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "(sum(screeps_activity_value{scope=\"life\"} * on(slot) group_left() (screeps_activity_info{status=\"running\"} == 1)) - sum(screeps_activity_cost{scope=\"life\"} * on(slot) group_left() (screeps_activity_info{status=\"running\"} == 1))) / sum(screeps_activity_cost{scope=\"life\"} * on(slot) group_left() (screeps_activity_info{status=\"running\"} == 1))",
+                        "instant": true,
+                        "legendFormat": "ROI total (running)"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "sum(screeps_activity_value{scope=\"life\"} * on(slot) group_left() (screeps_activity_info{status=\"running\"} == 1)) - sum(screeps_activity_cost{scope=\"life\"} * on(slot) group_left() (screeps_activity_info{status=\"running\"} == 1))",
+                        "instant": true,
+                        "legendFormat": "lucro líquido (running)"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "B"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": []
+            }
+          },
+          "description": "Retorno sobre investimento (ROI) consolidado e lucro líquido acumulado das atividades atualmente em andamento (status = \"running\"). Custo: soma dos custos de spawn, renovação, boost e CPU ao longo da vida da atividade. Valor: créditos de recursos entregues na sala-mãe (home) valorados a mercado. ROI: (valor - custo) / custo.",
+          "id": 374,
+          "links": [],
+          "title": "ROI Total — Atividades em Andamento",
+          "vizConfig": {
+            "group": "stat",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "decimals": 1,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "red",
+                        "value": -100
+                      },
+                      {
+                        "color": "green",
+                        "value": 0
+                      }
+                    ]
+                  },
+                  "unit": "none"
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "ROI total (running)"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "percentunit"
+                      }
+                    ]
+                  }
+                ]
+              },
+              "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "orientation": "horizontal",
+                "percentChangeColorMode": "standard",
+                "reduceOptions": {
+                  "calcs": [
+                    "lastNotNull"
+                  ],
+                  "fields": "",
+                  "values": false
+                },
+                "showPercentChange": false,
+                "textMode": "value_and_name",
+                "wideLayout": true
+              }
+            },
+            "version": "13.2.1"
+          }
+        }
+      },
+      "panel-375": {
+        "kind": "Panel",
+        "spec": {
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "screeps_activity_info == 1",
+                        "format": "table",
+                        "instant": true,
+                        "legendFormat": "__auto"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "sum by (slot, kind, room) (screeps_activity_cost{scope=\"life\"})",
+                        "format": "table",
+                        "instant": true,
+                        "legendFormat": "__auto"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "B"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "sum by (slot) (screeps_activity_value{scope=\"life\"})",
+                        "format": "table",
+                        "instant": true,
+                        "legendFormat": "__auto"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "C"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "sum by (slot) (screeps_activity_roi{scope=\"life\"})",
+                        "format": "table",
+                        "instant": true,
+                        "legendFormat": "__auto"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "D"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "sum by (slot) (screeps_activity_value{scope=\"life\"} - screeps_activity_cost{scope=\"life\"})",
+                        "format": "table",
+                        "instant": true,
+                        "legendFormat": "__auto"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "E"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "sum by (slot) (avg_over_time(screeps_activity_cost{scope=\"window\"}[$__range]))",
+                        "format": "table",
+                        "instant": true,
+                        "legendFormat": "__auto"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "F"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "sum by (slot) (avg_over_time(screeps_activity_value{scope=\"window\"}[$__range]))",
+                        "format": "table",
+                        "instant": true,
+                        "legendFormat": "__auto"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "G"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "sum by (slot) (avg_over_time(screeps_activity_roi{scope=\"window\"}[$__range]))",
+                        "format": "table",
+                        "instant": true,
+                        "legendFormat": "__auto"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "H"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "sum by (slot) (avg_over_time(screeps_activity_cpu{scope=\"window\"}[$__range]))",
+                        "format": "table",
+                        "instant": true,
+                        "legendFormat": "__auto"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "I"
+                  }
+                },
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_PROMETHEUS}"
+                      },
+                      "group": "prometheus",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "editorMode": "code",
+                        "expr": "sum by (slot) (screeps_activity_cpu{scope=\"life\"})",
+                        "format": "table",
+                        "instant": true,
+                        "legendFormat": "__auto"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "J"
+                  }
+                }
+              ],
+              "queryOptions": {},
+              "transformations": [
+                {
+                  "group": "joinByField",
+                  "kind": "Transformation",
+                  "spec": {
+                    "options": {
+                      "byField": "slot",
+                      "mode": "outer"
+                    }
+                  }
+                },
+                {
+                  "group": "organize",
+                  "kind": "Transformation",
+                  "spec": {
+                    "options": {
+                      "excludeByName": {
+                        "Time": true,
+                        "Time #A": true,
+                        "Time #B": true,
+                        "Time #C": true,
+                        "Time #D": true,
+                        "Time #E": true,
+                        "Time #F": true,
+                        "Time #G": true,
+                        "Time #H": true,
+                        "Time #I": true,
+                        "Time #J": true,
+                        "__name__": true,
+                        "__name__ #A": true,
+                        "__name__ #B": true,
+                        "__name__ #C": true,
+                        "__name__ #D": true,
+                        "__name__ #E": true,
+                        "__name__ #F": true,
+                        "__name__ #G": true,
+                        "__name__ #H": true,
+                        "__name__ #I": true,
+                        "__name__ #J": true,
+                        "instance": true,
+                        "instance #A": true,
+                        "instance #B": true,
+                        "instance #C": true,
+                        "instance #D": true,
+                        "instance #E": true,
+                        "instance #F": true,
+                        "instance #G": true,
+                        "instance #H": true,
+                        "instance #I": true,
+                        "instance #J": true,
+                        "job": true,
+                        "job #A": true,
+                        "job #B": true,
+                        "job #C": true,
+                        "job #D": true,
+                        "job #E": true,
+                        "job #F": true,
+                        "job #G": true,
+                        "job #H": true,
+                        "job #I": true,
+                        "job #J": true,
+                        "Value #A": true,
+                        "home": true
+                      },
+                      "includeByName": {},
+                      "indexByName": {
+                        "slot": 0,
+                        "id": 1,
+                        "kind": 2,
+                        "room": 3,
+                        "status": 4,
+                        "Value #F": 5,
+                        "Value #G": 6,
+                        "Value #H": 7,
+                        "Value #B": 8,
+                        "Value #C": 9,
+                        "Value #E": 10,
+                        "Value #D": 11,
+                        "Value #I": 12,
+                        "Value #J": 13,
+                        "unpriced": 14
+                      },
+                      "renameByName": {
+                        "slot": "Slot",
+                        "id": "Atividade",
+                        "kind": "Tipo",
+                        "room": "Sala Alvo",
+                        "status": "Status",
+                        "Value #F": "Custo (Janela)",
+                        "Value #G": "Valor (Janela)",
+                        "Value #H": "ROI (Janela)",
+                        "Value #B": "Custo (Vida)",
+                        "Value #C": "Valor (Vida)",
+                        "Value #E": "Líquido (Vida)",
+                        "Value #D": "ROI (Vida)",
+                        "Value #I": "CPU/t (Janela)",
+                        "Value #J": "CPU (Vida)",
+                        "unpriced": "Sem Preço"
+                      }
+                    }
+                  }
+                },
+                {
+                  "group": "sortBy",
+                  "kind": "Transformation",
+                  "spec": {
+                    "options": {
+                      "fields": {},
+                      "sort": [
+                        {
+                          "desc": true,
+                          "field": "Valor (Vida)"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "description": "Tabela de retorno sobre investimento (ROI) por atividade (loot, remote, helper, home) distribuídas nos slots estáveis (run_1..N, close_1..N, other). Custo: despesas em créditos-equivalente (corpo de spawn, renovação, boosts e CPU). Valor: créditos de recursos entregues na sala-mãe (home) valorados pelo mercado no momento do depósito. Líquido: valor entregue menos custo incorrido. ROI: lucro relativo ((valor - custo) / custo), omitido quando custo = 0 (positivo em verde, negativo em vermelho). Sem Preço (unpriced): recursos entregues sem preço de mercado snapshot, excluídos do líquido para evitar distorção de valor zero. Janela: médias amostradas sobre o intervalo selecionado ($__range). Vida: acumulado total de todo o ciclo de vida da atividade. Ordenado por Valor (Vida) decrescente.",
+          "id": 375,
+          "links": [],
+          "title": "ROI por Atividade",
+          "vizConfig": {
+            "group": "table",
+            "kind": "VizConfig",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "color": {
+                    "mode": "thresholds"
+                  },
+                  "custom": {
+                    "align": "auto",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "footer": {
+                      "reducers": []
+                    },
+                    "inspect": false
+                  },
+                  "decimals": 1,
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "green",
+                        "value": 0
+                      }
+                    ]
+                  }
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byRegexp",
+                      "options": "/ROI/"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "percentunit"
+                      },
+                      {
+                        "id": "decimals",
+                        "value": 1
+                      },
+                      {
+                        "id": "custom.cellOptions",
+                        "value": {
+                          "type": "color-text"
+                        }
+                      },
+                      {
+                        "id": "thresholds",
+                        "value": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "color": "red",
+                              "value": -100
+                            },
+                            {
+                              "color": "green",
+                              "value": 0
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byRegexp",
+                      "options": "/Líquido/"
+                    },
+                    "properties": [
+                      {
+                        "id": "decimals",
+                        "value": 1
+                      },
+                      {
+                        "id": "custom.cellOptions",
+                        "value": {
+                          "type": "color-text"
+                        }
+                      },
+                      {
+                        "id": "thresholds",
+                        "value": {
+                          "mode": "absolute",
+                          "steps": [
+                            {
+                              "color": "red",
+                              "value": -100
+                            },
+                            {
+                              "color": "green",
+                              "value": 0
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byRegexp",
+                      "options": "/CPU/"
+                    },
+                    "properties": [
+                      {
+                        "id": "decimals",
+                        "value": 2
+                      }
+                    ]
+                  }
+                ]
+              },
+              "options": {
+                "cellHeight": "sm",
+                "footer": {
+                  "countRows": false,
+                  "fields": "",
+                  "reducer": [
+                    "sum"
+                  ],
+                  "show": false
+                },
+                "showHeader": true,
+                "sortBy": [
+                  {
+                    "desc": true,
+                    "displayName": "Valor (Vida)"
+                  }
+                ]
+              }
+            },
+            "version": "13.2.1"
+          }
+        }
       }
     },
     "layout": {
@@ -11155,6 +11768,46 @@
               },
               "title": "Fluxos"
             }
+          },
+          {
+            "kind": "RowsLayoutRow",
+            "spec": {
+              "collapse": false,
+              "layout": {
+                "kind": "GridLayout",
+                "spec": {
+                  "items": [
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-374"
+                        },
+                        "height": 4,
+                        "width": 8,
+                        "x": 0,
+                        "y": 0
+                      }
+                    },
+                    {
+                      "kind": "GridLayoutItem",
+                      "spec": {
+                        "element": {
+                          "kind": "ElementReference",
+                          "name": "panel-375"
+                        },
+                        "height": 16,
+                        "width": 24,
+                        "x": 0,
+                        "y": 4
+                      }
+                    }
+                  ]
+                }
+              },
+              "title": "ROI por atividade"
+            }
           }
         ]
       }
@@ -11282,4 +11935,4 @@
       }
     ]
   }
-}
+}

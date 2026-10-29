@@ -73,9 +73,10 @@ não fazem deploy nem consultas à API do Screeps (lead).
   - verify: smoke `"0213C cardinality: …"`
 - [x] C.7 `test/activityRoiCases.js` + registro em `test/smoke.js`; span `stats.activityRoi`. `(C10)`
   - verify: smoke verde, 0 FAIL
-- [ ] C.8 `exporter.py`: `screeps_activity_{cost,value,roi,cpu}{slot,kind,room,scope}` (`scope` = window|life). `(C11)`
+- [x] C.8 `exporter.py`: `screeps_activity_{cost,value,roi,cpu}{slot,kind,room,scope}` (`scope` = window|life), `screeps_activity_info{slot,id,status,home,unpriced}`, `screeps_activity_unpriced{slot,scope}`; slots estáveis (`run_1..N`, `close_1..N`, `other`), supressão de ROI nulo, limpeza de séries obsoletas e skip de `activities` no flattener genérico. `(C11)`
   - verify: `python -m py_compile exporter.py`
-- [ ] C.9 `grafana.json`: tabela de ROI por atividade (janela e vida, flag `unpriced`). Lead aplica no dashboard vivo.
+- [x] C.9 `grafana.json`: seção/linha "ROI por atividade" com stat panel 374 (ROI consolidado e lucro líquido das atividades running) e tabela 375 (1 linha por slot, colunas de atividade, tipo, sala alvo, status, custos, valores, lucro líquido, ROI janela e vida com coloração verde/vermelho, CPU janela e vida, recursos sem preço com flag/lista, ordenada por Valor de Vida decrescente via outer join nos slots e médias em $__range). Lead aplica no dashboard vivo.
+  - verify: `python -c "import json;json.load(open('grafana.json',encoding='utf-8'))"` · sem sobreposição de gridPos
 - [ ] C.10 `npx grunt`; `ROADMAP.md`/`ARCHITECTURE.md`.
 - [ ] C.11 Ao vivo: um loot real aparece com custo, entrega e ROI coerentes com o `energyLedger`/mercado.
 

@@ -69,6 +69,14 @@ energy_head = Gauge('screeps_energy_head', 'Cabeçalho da economia de energia (i
 energy_transfer = Gauge('screeps_energy_transfer', 'Transferências de terminal entre salas próprias (energia/tick)', ['from_room', 'to_room', 'phase'])
 energy_room = Gauge('screeps_energy_room', 'Metadados da sala de economia (hub, rcl)', ['room', 'hub', 'rcl'])
 
+# --- Activity ROI (ROADMAP 0213C): Memory.stats.activities ---
+activity_cost = Gauge('screeps_activity_cost', 'Custo da atividade em créditos-equivalente', ['slot', 'kind', 'room', 'scope'])
+activity_value = Gauge('screeps_activity_value', 'Valor entregue pela atividade em créditos-equivalente', ['slot', 'kind', 'room', 'scope'])
+activity_roi = Gauge('screeps_activity_roi', 'ROI da atividade ((valor - custo) / custo)', ['slot', 'kind', 'room', 'scope'])
+activity_cpu = Gauge('screeps_activity_cpu', 'CPU bruto consumido pela atividade', ['slot', 'kind', 'room', 'scope'])
+activity_info = Gauge('screeps_activity_info', 'Informações da atividade por slot', ['slot', 'id', 'status', 'home', 'unpriced'])
+activity_unpriced = Gauge('screeps_activity_unpriced', 'Contagem de recursos sem preço na valoração da atividade', ['slot', 'scope'])
+
 # Fallback for new Memory.stats fields. Named metrics above remain the stable
 # dashboard contract; these families make new scalar fields observable without
 # requiring a Python edit for every addition to stats.js.
@@ -135,6 +143,9 @@ def _generic_stats(value, path=(), labels=None):
                 continue
             if path == () and key == "economy":
                 # published through the dedicated screeps_energy_path / screeps_energy_* gauges
+                continue
+            if path == () and key == "activities":
+                # published through the dedicated screeps_activity_* gauges
                 continue
             child_labels = dict(labels)
             if path == ("rooms",) and "room" not in labels:
@@ -292,6 +303,13 @@ def update_collection_coverage(stats):
 def _finite_cpu(n):
     """Return n as a float when it is a finite, non-negative number; otherwise None."""
     if isinstance(n, bool) or not isinstance(n, (int, float)) or not math.isfinite(n) or n < 0:
+        return None
+    return float(n)
+
+
+def _finite_num(n):
+    """Return n as a float when it is a finite number (can be negative, e.g. ROI); otherwise None."""
+    if isinstance(n, bool) or not isinstance(n, (int, float)) or not math.isfinite(n):
         return None
     return float(n)
 
@@ -587,6 +605,109 @@ def update_energy_sankey(stats):
                         energy_path.labels(source=src_name, room=str(room_name), sink=sink_name).set(flow)
 
 
+def update_activities(stats):
+    """Publish Memory.stats.activities (slots with window and life metrics).
+
+    Gauges:
+      screeps_activity_cost{slot, kind, room, scope}
+      screeps_activity_value{slot, kind, room, scope}
+      screeps_activity_roi{slot, kind, room, scope}
+      screeps_activity_cpu{slot, kind, room, scope}
+      screeps_activity_info{slot, id, status, home, unpriced} = 1
+      screeps_activity_unpriced{slot, scope} = count of unpriced resources
+
+    Labels:
+      slot: stable slotKey (run_1..N, close_1..N, other)
+      scope: window | life
+      status: running | closed | other
+      roi is omitted (not 0) when null.
+    Every gauge is cleared per publish so stale label sets do not linger.
+    """
+    for gauge in (activity_cost, activity_value, activity_roi, activity_cpu, activity_info, activity_unpriced):
+        gauge.clear()
+
+    if not isinstance(stats, dict):
+        return
+    raw_activities = stats.get("activities")
+    if not raw_activities:
+        return
+
+    entries = []
+    if isinstance(raw_activities, list):
+        entries = raw_activities
+    elif isinstance(raw_activities, dict):
+        if any(k in raw_activities for k in ("running", "closed", "other")):
+            for section in ("running", "closed"):
+                sec_items = raw_activities.get(section, [])
+                if isinstance(sec_items, list):
+                    entries.extend(sec_items)
+            other_item = raw_activities.get("other")
+            if isinstance(other_item, dict):
+                entries.append(other_item)
+        else:
+            entries = list(raw_activities.values())
+
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        status = str(entry.get("status") or "running")
+        slot_num = entry.get("slot", 0)
+        slot_key = entry.get("slotKey")
+        if not slot_key:
+            if status == "closed":
+                slot_key = f"close_{slot_num}"
+            elif status == "other":
+                slot_key = "other"
+            else:
+                slot_key = f"run_{slot_num}"
+        slot = str(slot_key)
+        act_id = str(entry.get("id") or "other")
+        kind = str(entry.get("kind") or "other")
+        room = str(entry.get("room") or "")
+        home = str(entry.get("home") or "")
+
+        top_unpriced = entry.get("unpriced")
+        if isinstance(top_unpriced, (list, tuple, set)):
+            unpriced_str = ",".join(str(x) for x in top_unpriced)
+        elif top_unpriced:
+            unpriced_str = str(top_unpriced)
+        else:
+            unpriced_str = ""
+
+        activity_info.labels(
+            slot=slot,
+            id=act_id,
+            status=status,
+            home=home,
+            unpriced=unpriced_str,
+        ).set(1)
+
+        for scope in ("window", "life"):
+            scope_data = entry.get("win" if scope == "window" else "life")
+            if not isinstance(scope_data, dict):
+                continue
+
+            cost = _finite_num(scope_data.get("cost"))
+            if cost is not None and cost >= 0:
+                activity_cost.labels(slot=slot, kind=kind, room=room, scope=scope).set(cost)
+
+            val = _finite_num(scope_data.get("value"))
+            if val is not None and val >= 0:
+                activity_value.labels(slot=slot, kind=kind, room=room, scope=scope).set(val)
+
+            cpu = _finite_num(scope_data.get("cpu"))
+            if cpu is not None and cpu >= 0:
+                activity_cpu.labels(slot=slot, kind=kind, room=room, scope=scope).set(cpu)
+
+            roi = _finite_num(scope_data.get("roi"))
+            if roi is not None:
+                activity_roi.labels(slot=slot, kind=kind, room=room, scope=scope).set(roi)
+
+            scope_unpriced = scope_data.get("unpriced")
+            unpriced_count = len(scope_unpriced) if isinstance(scope_unpriced, (list, tuple, set)) else (1 if scope_unpriced else 0)
+            activity_unpriced.labels(slot=slot, scope=scope).set(float(unpriced_count))
+
+
 def update_terminal_metrics(stats):
     """A snapshot of recent transfers, not a last-event or cumulative gauge."""
     global _previous_terminal_routes
@@ -615,6 +736,7 @@ def update_metrics():
     update_collection_coverage(stats)
     update_cpu_sankey(stats)
     update_energy_sankey(stats)
+    update_activities(stats)
 
     # --- GCL ---
     gcl = stats.get("gcl", {})

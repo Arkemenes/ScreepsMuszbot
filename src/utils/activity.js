@@ -340,7 +340,9 @@ function installTransferHook() {
         if (res === OK && enabled() && target && resourceType) {
             try {
                 ensureHookTick();
-                const home = this.memory && this.memory.home;
+                // home-role creeps (hauler, upgrader, ...) carry no memory.home: their activity id names the home room
+                const homeOf = () => (this.memory && this.memory.home) || (this.memory && this.memory.activityId && parseId(this.memory.activityId).home) || null;
+                const home = homeOf();
                 const targetRoom = target.room ? target.room.name : (target.pos ? target.pos.roomName : null);
                 // a delivery is the deposit into the home storage/terminal, not refilling extensions, spawns or towers
                 const depot = target.structureType === (typeof STRUCTURE_STORAGE !== "undefined" ? STRUCTURE_STORAGE : "storage") ||

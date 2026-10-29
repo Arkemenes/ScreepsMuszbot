@@ -177,6 +177,14 @@ module.exports = function (project, assert) {
                 a.gain[RESOURCE_ENERGY] === 200,
                 "0213C deliveries: a delivery event credits the activity once, at the home room, never at pickup and drop"
             );
+
+            // 5. Home-role creeps have no memory.home: the home room comes from the activity id
+            const hActId = "home:W1N1:hauler";
+            r.act.open(hActId, { kind: "home:hauler", room: "W1N1", home: "W1N1" });
+            const hauler = Object.assign(new Creep(), { id: "h1", memory: { activityId: hActId }, store: { [RESOURCE_ENERGY]: 100 } });
+            Game.time = 1002;
+            hauler.transfer(targetStorageHome, RESOURCE_ENERGY, 100);
+            assert(r.act.get(hActId).gain[RESOURCE_ENERGY] === 100, "0213C deliveries: a home-role creep without memory.home is credited through its activity id");
         }
 
         // --- C4: Valuation and unpriced resources flagged and excluded from net ---------------
