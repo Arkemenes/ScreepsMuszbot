@@ -30,6 +30,10 @@ function markAggressive(name, room) {
         const owner = Memory.rooms[loot.room] && Memory.rooms[loot.room].owner;
         if (owner === name && loot.drain && loot.drain.phase === "clear") delete loot.drain;
     }
+    for (const creep of census.all("looter")) {
+        const transit = creep.memory.lootReturnTransit;
+        if (transit && transit.drain) delete transit.drain.drainedRooms[room];
+    }
 }
 
 function ownerOf(room) {
@@ -104,14 +108,19 @@ function activeTowers(room) {
     return towers;
 }
 
-function targetRequired(loot) {
-    if (!loot || loot.noDrain || !config.get("drain.enabled", true)) return false;
+// Danger is independent of whether the drain executor is enabled.
+function targetDangerous(loot) {
+    if (!loot) return false;
     const room = Game.rooms[loot.room];
     const owner = ownerOf(room || { name: loot.room });
     if (!owner || isMine(room, loot.room) || isAlly(owner) || state(owner) === "passive") return false;
     if (room) return activeTowers(room).length > 0;
     const mem = Memory.rooms[loot.room] || {};
     return !!(mem.owner === owner && mem.controllerLevel >= 3 && mem.numberOfTowers > 0);
+}
+
+function targetRequired(loot) {
+    return !!(loot && !loot.noDrain && config.get("drain.enabled", true) && targetDangerous(loot));
 }
 
 function prepareTransit(loot) {
@@ -185,6 +194,31 @@ function begin(loot) {
 function missionFor(creep) {
     const loot = creep.memory.lootId && Memory.lootTargets && Memory.lootTargets[creep.memory.lootId];
     return loot && loot.room === creep.memory.targetRoom ? loot : null;
+}
+
+// Keep only the original, unexpired grants for cargo already on its final trip.
+function preserveTransit(loot, members) {
+    const grants = loot.drain && loot.drain.drainedRooms;
+    const ttl = config.get("drain.transitDrainedTicks", 1500);
+    const valid = Object.fromEntries(Object.entries(grants || {}).filter(([, tick]) =>
+        Number.isFinite(tick) && Game.time >= tick && Game.time - tick < ttl));
+    if (!Object.keys(valid).length) return;
+    for (const creep of members) {
+        if (creep.store.getUsedCapacity() <= 0) continue;
+        creep.memory.lootReturnTransit = { id: loot.id, room: loot.room, from: loot.from,
+            drain: { drainedRooms: Object.assign({}, valid) } };
+    }
+}
+
+// A return authorization supplies routing policy only; it never revives a mission.
+function travelMissionFor(creep) {
+    const active = missionFor(creep);
+    const transit = creep.memory.lootReturnTransit;
+    if (transit && (transit.id !== creep.memory.lootId || transit.room !== creep.memory.targetRoom ||
+        transit.from !== creep.memory.home || creep.store.getUsedCapacity() <= 0)) {
+        delete creep.memory.lootReturnTransit;
+    }
+    return active || creep.memory.lootReturnTransit || null;
 }
 
 // A looter that took loot under active towers and left unhurt is proof of a passive owner.
@@ -268,8 +302,9 @@ function transition(loot, phase) {
     loot.drain.since = Game.time;
 }
 
-module.exports = { activeTowers, required, blocksLooters, prepareTransit, transitRooms, advanceTransit,
+module.exports = { activeTowers, targetDangerous, required, blocksLooters, prepareTransit, transitRooms, advanceTransit,
     travelOptions, trustedRoom, transitKey, begin, missionFor, trackDamage, noteLootTaken,
+    preserveTransit, travelMissionFor,
     spawnRoom, bodyCost, status, abort, transition, state, setOpponent, markAggressive };
 
 global.opponentStatus = function (name) {

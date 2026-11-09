@@ -53,6 +53,25 @@ function receivingStore(room, resource, required, creep) {
     return target;
 }
 
+// Admission, life checks and delivery all rank receiving rooms by the policy route.
+function receivingDestination(from, home, loot, resource, required, creep) {
+    let target = null;
+    let hops = Infinity;
+    for (const name in Game.rooms) {
+        const room = Game.rooms[name];
+        if (!room.controller || !room.controller.my) continue;
+        const store = receivingStore(room, resource, required, creep);
+        if (!store) continue;
+        const distance = tripHops(from, name, loot);
+        if (!Number.isFinite(distance)) continue;
+        if (distance < hops || distance === hops && (!target || name === home)) {
+            target = store;
+            hops = distance;
+        }
+    }
+    return { target, hops };
+}
+
 // Prospective cargo is unknown: require some free storage/container capacity.
 // Actual delivery still checks the resource and the entire load live.
 const returnRooms = new Map(); // target + transit policy -> { tick, hops }
@@ -61,12 +80,7 @@ function returnHops(targetRoom, home, loot) {
     const key = targetRoom + "|" + require("./towerDrain").transitKey(loot && loot.drain && loot.drain.drainedRooms);
     let memo = returnRooms.get(key);
     if (!memo || Game.time < memo.tick || Game.time - memo.tick >= ttl) {
-        let hops = Infinity;
-        for (const name in Game.rooms) {
-            const room = Game.rooms[name];
-            if (!room.controller || !room.controller.my || !receivingStore(room, undefined, 1)) continue;
-            hops = Math.min(hops, tripHops(targetRoom, name, loot));
-        }
+        const { hops } = receivingDestination(targetRoom, home, loot, undefined, 1);
         memo = { tick: Game.time, hops };
         const maxRooms = Math.max(1, Math.floor(config.get("loot.returnRoomCacheRooms", 100)));
         if (returnRooms.size >= maxRooms) returnRooms.clear();
@@ -79,21 +93,8 @@ function returnHops(targetRoom, home, loot) {
 // before containers within that room. Capacity is checked live, even same tick.
 function deliveryDestination(creep, resource) {
     const required = Math.max(1, creep.store.getUsedCapacity());
-    let best = null;
-    let bestHops = Infinity;
-    for (const name in Game.rooms) {
-        const room = Game.rooms[name];
-        if (!room.controller || !room.controller.my) continue;
-        const hops = remotes.roomDistance(creep.room.name, name);
-        if (!Number.isFinite(hops) || hops > bestHops) continue;
-        const target = receivingStore(room, resource, required, creep);
-        if (!target) continue;
-        if (!best || hops < bestHops || name === creep.memory.home) {
-            best = target;
-            bestHops = hops;
-        }
-    }
-    return best;
+    return receivingDestination(creep.room.name, creep.memory.home,
+        require("./towerDrain").travelMissionFor(creep), resource, required, creep).target;
 }
 
 // Every pile in `room` a looter may take: dropped resources, tombstones,
@@ -210,6 +211,7 @@ function forCreep(creep) {
 
 function finish(loot, reason) {
     if (!loot || !missions()[loot.id]) return;
+    require("./towerDrain").preserveTransit(loot, looters(loot));
     console.log(`[loot] ${loot.room}: ${reason} - loot finished`);
     delete Memory.lootTargets[loot.id];
 }
@@ -235,6 +237,12 @@ function looters(loot) {
 function checkHealth(loot, creep) {
     if (!loot || !missions()[loot.id]) return false;
     if (loot.automatic) {
+        const drain = require("./towerDrain");
+        if (drain.targetDangerous(loot) && (loot.noDrain || !config.get("drain.enabled", true) ||
+            !(config.get("drain.maxDrainers", 2) > 0))) {
+            finish(loot, "automatic target requires unavailable draining");
+            return true;
+        }
         const room = Game.rooms[loot.room];
         const controller = room && room.controller;
         const mem = Memory.rooms[loot.room] || {};

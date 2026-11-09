@@ -143,8 +143,9 @@ function estimate(room, motherName) {
     const looterTicks = looters * CREEP_LIFE_TIME;
     const drain = require("./towerDrain");
     // Price a full bounded drain window, including transit probes, without initializing a mission.
-    const drainRooms = drain.transitRooms(entry, motherName).length + (drain.blocksLooters(entry) ? 1 : 0);
-    if (config.get("drain.enabled", true) && drainRooms && !drain.spawnRoom(entry)) {
+    const drainRooms = drain.transitRooms(entry, motherName).length + (drain.targetDangerous(entry) ? 1 : 0);
+    if (drainRooms && (!config.get("drain.enabled", true) ||
+        !(config.get("drain.maxDrainers", 2) > 0) || !drain.spawnRoom(entry))) {
         return { reason: "no-drainer", roi: null };
     }
     const drainers = config.get("drain.enabled", true) && drainRooms

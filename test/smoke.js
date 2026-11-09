@@ -14694,7 +14694,8 @@ function mineralStore(resources, freeCap) {
         const near = "Return346";
         const full = "Full346";
         const terminalOnly = "Terminal346";
-        const container = { structureType: STRUCTURE_CONTAINER, store: { getFreeCapacity: () => 5000 } };
+        const container = { id: "returnStore346", pos: new RoomPosition(25, 25, near),
+            structureType: STRUCTURE_CONTAINER, store: { getFreeCapacity: () => 5000 } };
         const nearRoom = { name: near, controller: { my: true },
             find: (type) => type === FIND_STRUCTURES ? [container] : [] };
         const mission = { id: "trip346", room: target, from: "LootMother", noDrain: true, relay: false };
@@ -14738,10 +14739,21 @@ function mineralStore(resources, freeCap) {
             const stillTooOld = probe(950);
             assert(nearEnough && stillTooOld,
                 "ARK-346: the return leg counts the nearest owned room able to receive cargo, not only home");
+            const arriving = mkLooter({ ...lootRoomObj, name: target }, {}, 500).c;
+            arriving.name = "arriving346";
+            arriving.memory.lootId = mission.id;
+            arriving.memory.targetRoom = target;
+            arriving.ticksToLive = 650;
+            const loaded = mkLooter(arriving.room, { energy: 500 }, 0).c;
+            loaded.memory.lootId = mission.id;
+            loaded.memory.targetRoom = target;
+            assert(looting.freshTripFits(mission) && !looterMod.headroom(arriving).mustHeadHome &&
+                looting.deliveryDestination(loaded, RESOURCE_ENERGY) === container,
+                "ARK-346: admission, arrival lifetime and loaded delivery choose the two-hop safe return over a seventeen-hop mother");
             const firstSearches = returnSearches;
             delete Game.rooms[near];
             Game.time += 2; // past deliveryCacheTicks, inside returnRoomCacheTicks
-            const cached = !probe(1100);
+            const cached = looting.returnHops(target, mother.name, mission) === 2;
             assert(cached && returnSearches === firstSearches,
                 "ARK-346: return-room searches are shared per target within returnRoomCacheTicks");
             Game.time += cfg.get("loot.returnRoomCacheTicks");
@@ -20077,6 +20089,52 @@ require("./simulationLabCases")(PROJECT, assert);
                 "0218: revoking a shortcut invalidates the looter lifetime decision within its five-tick cache");
         }
         {
+            const f = fresh(); drain.required(f.loot);
+            f.loot.drain.drainedRooms = { [transit]: Game.time };
+            drain.setOpponent("Transit218", "aggressive", transit);
+            f.mother.storage = { id: "finalStore218", pos: new RoomPosition(25, 25, home),
+                store: { getFreeCapacity: () => 1000 } };
+            let carried = 500;
+            const traveler = Object.assign({}, f.creep, { name: "finalReturn218", ticksToLive: 180,
+                room: { name: target, find: () => [] }, pos: new RoomPosition(25, 25, target),
+                memory: { role: "looter", lootId: f.loot.id, home, targetRoom: target },
+                store: { energy: carried, getUsedCapacity: () => carried, getFreeCapacity: () => 500 - carried } });
+            const empty = Object.assign({}, traveler, { name: "emptyReturn218", memory: { ...traveler.memory },
+                store: { getUsedCapacity: () => 0 } });
+            const peer = Object.assign({}, traveler, { name: "peerReturn218", memory: { ...traveler.memory } });
+            census.all = () => [traveler, empty, peer];
+            Game.creeps = { [traveler.name]: traveler, [empty.name]: empty, [peer.name]: peer };
+            looting.finish(f.loot, "nothing left to take");
+            // Simulate serialization/reset: the authorization must not depend on shared heap objects.
+            traveler.memory = JSON.parse(JSON.stringify(traveler.memory));
+            peer.memory = JSON.parse(JSON.stringify(peer.memory));
+            const looter = require(path.join(PROJECT, "src/roles/looter"));
+            looter.run(traveler);
+            assert(!looting.forCreep(traveler) && looting.lootersWanted(f.mother) === 0 &&
+                traveler.moved.roomName === transit && !empty.memory.lootReturnTransit,
+                "0218: final loaded delivery retains drained transit after mission removal without keeping spawning active");
+            const grantedAt = Game.time;
+            Game.time += 9; looter.run(traveler);
+            assert(traveler.moved.roomName === transit,
+                "0218: a final return retains its original drained grant immediately before expiry");
+            Game.time = grantedAt + 10; looter.run(traveler);
+            assert(traveler.moved.roomName === detour[0],
+                "0218: a final return loses drained transit at the original expiration boundary");
+            // Renew only this fixture's return authorizations, then observe damage after the mission ended.
+            for (const c of [traveler, peer]) c.memory.lootReturnTransit = {
+                id: f.loot.id, room: target, from: home, drain: { drainedRooms: { [transit]: Game.time } } };
+            traveler.room = f.room; traveler.pos = new RoomPosition(25, 25, transit);
+            drain.trackDamage(traveler); Game.time++; traveler.hits = 900; drain.trackDamage(traveler);
+            traveler.room = peer.room; traveler.pos = peer.pos;
+            looter.run(traveler); looter.run(peer);
+            assert(traveler.moved.roomName === detour[0] && peer.moved.roomName === detour[0],
+                "0218: damage revokes drained transit for every final return even after memory serialization");
+            carried = 0;
+            drain.travelMissionFor(traveler);
+            assert(!traveler.memory.lootReturnTransit,
+                "0218: completing the final delivery removes its return transit authorization");
+        }
+        {
             const f = fresh(); drain.setOpponent("Transit218", "passive", transit);
             const matrix = routing.avoidCostCallback([], Object.assign({ currentRoomName: home, targetRoomName: target },
                 drain.travelOptions(f.loot)))(transit);
@@ -20303,15 +20361,29 @@ require("./simulationLabCases")(PROJECT, assert);
             "0219: a tower target is postponed when no room can spawn the required drainer");
         drain.spawnRoom = () => Game.rooms[home];
         const withDrain = auto.estimate(f.room, home);
-        Memory.settings.drain.enabled = false;
+        drain.setOpponent("Idle219", "passive", target);
         const withoutDrain = auto.estimate(f.room, home);
+        drain.setOpponent("Idle219", "aggressive", target);
+        Memory.settings.drain.enabled = false;
+        due(); quiet(() => auto.tick());
+        assert(!starts && !Object.keys(Memory.lootTargets).length && decision() === "no-drainer" &&
+            auto.estimate(f.room, home).reason === "no-drainer",
+            "0219: disabled draining cannot authorize unarmed looters against an aggressive owner's energized tower");
         assert(withDrain.drainers === 8 && withDrain.energyCost > withoutDrain.energyCost &&
             withDrain.cpuCost > withoutDrain.cpuCost && withDrain.roi < withoutDrain.roi,
             "0219: tower drain bodies and CPU over the bounded drain window are included in ROI");
+        Memory.settings.drain.enabled = true; Memory.settings.drain.maxDrainers = 0;
+        due(); quiet(() => auto.tick());
+        assert(!starts && decision() === "no-drainer",
+            "0219: a zero drainer limit cannot authorize a mission that requires draining");
+        delete Memory.settings.drain.maxDrainers;
         Memory.settings.drain.enabled = true; due(); quiet(() => auto.tick());
         const drainedMission = Object.values(Memory.lootTargets)[0];
         assert(drainedMission && looting.lootersWanted(Game.rooms[home]) === 0 && drainedMission.drain.phase === "probe",
             "0219: an automatic tower mission preserves the normal 0216 probe gate before spawning looters");
+        Memory.settings.drain.enabled = false;
+        assert(looting.lootersWanted(Game.rooms[home]) === 0 && !Memory.lootTargets[drainedMission.id],
+            "0219: disabling drain after admission revokes an unsafe automatic mission before looter spawning");
         drain.spawnRoom = saved.drainSpawn;
 
         f = fresh(); Memory.settings.loot.maxHaulers = 0; due(); auto.tick();

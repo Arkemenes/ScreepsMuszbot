@@ -18,15 +18,17 @@ const handoff = require("../utils/handoff");
 // Heap: tick a relay giver started waiting at its handoff point.
 const relayWaits = new Map();
 
-// Heap: each delivery pick runs a room-graph search per owned room
-// (remotes.roomDistance), so reuse it across room changes within its TTL.
+// Heap: each delivery pick ranks owned rooms by their policy route,
+// so reuse it across room changes within its TTL and transit policy.
 // A cached target is re-resolved and re-checked for capacity on every use.
 const deliveries = new Map();
 
 function deliveryDestination(creep, resource) {
     const ttl = config.get("loot.deliveryCacheTicks", 20);
+    const loot = towerDrain.travelMissionFor(creep);
+    const policyKey = towerDrain.transitKey(loot && loot.drain && loot.drain.drainedRooms);
     const memo = deliveries.get(creep.name);
-    if (memo && memo.resource === resource &&
+    if (memo && memo.resource === resource && memo.policyKey === policyKey &&
         Game.time >= memo.tick && Game.time - memo.tick < ttl) {
         if (!memo.id) return null;
         const dest = Game.getObjectById(memo.id);
@@ -39,13 +41,13 @@ function deliveryDestination(creep, resource) {
         }
     }
     const dest = looting.deliveryDestination(creep, resource);
-    deliveries.set(creep.name, { room: creep.room.name, resource, tick: Game.time, id: dest ? dest.id : null });
+    deliveries.set(creep.name, { room: creep.room.name, resource, policyKey, tick: Game.time, id: dest ? dest.id : null });
     return dest;
 }
 
 function travel(creep, roomName) {
     routing.travelToRoom(creep, roomName, Object.assign({ range: 20, reusePath: 20, blockHostiles: false },
-        towerDrain.travelOptions(towerDrain.missionFor(creep))));
+        towerDrain.travelOptions(towerDrain.travelMissionFor(creep))));
 }
 
 function cargoResource(creep) {
@@ -63,7 +65,7 @@ function tripTooLongNow(creep) {
     const target = creep.memory.targetRoom;
     const home = creep.memory.home;
     if (!target || !home) return false;
-    const loot = towerDrain.missionFor(creep);
+    const loot = towerDrain.travelMissionFor(creep);
     const hops = looting.tripHops(creep.room.name, target, loot) + looting.returnHops(target, home, loot);
     return ttl < hops * config.get("loot.ticksPerHop", 50) + config.get("loot.returnMargin", 50);
 }
@@ -73,7 +75,7 @@ function mustHeadHomeNow(creep) {
     const ttl = creep.ticksToLive;
     if (!ttl) return false;
     const dest = deliveryDestination(creep, cargoResource(creep) || RESOURCE_ENERGY);
-    const hops = looting.tripHops(creep.room.name, dest ? dest.pos.roomName : creep.memory.home, towerDrain.missionFor(creep));
+    const hops = looting.tripHops(creep.room.name, dest ? dest.pos.roomName : creep.memory.home, towerDrain.travelMissionFor(creep));
     return ttl < hops * config.get("loot.ticksPerHop", 50) + config.get("loot.returnMargin", 50);
 }
 
@@ -86,7 +88,7 @@ function headroom(creep) {
     const elapsed = memo && Game.time >= memo.tick ? Game.time - memo.tick : Infinity;
     const ttl = creep.ticksToLive;
     const cargo = cargoResource(creep);
-    const loot = towerDrain.missionFor(creep);
+    const loot = towerDrain.travelMissionFor(creep);
     const policyKey = towerDrain.transitKey(loot && loot.drain && loot.drain.drainedRooms);
     const ttlUnchangedApartFromAge = !Number.isFinite(ttl) || !Number.isFinite(memo && memo.ttl) ||
         ttl === memo.ttl - elapsed;

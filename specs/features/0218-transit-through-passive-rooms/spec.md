@@ -42,6 +42,14 @@ torres. Enquanto isso, os looters continuam pela rota longa.
 - A fila não bloqueia looters. Eles passam a usar a rota curta quando ela for liberada.
 - Dano a looter em sala de passagem marca `aggressive` (já coberto por `trackDamage`) e
   remove a sala de `drainedRooms`, devolvendo o tráfego à rota longa.
+- Ao encerrar a missão, looters com carga conservam somente as liberações ainda
+  válidas em `creep.memory.lootReturnTransit`, com nomes/ticks e identidade da missão.
+  O prazo original não se renova; dano revoga a sala para todos os retornantes,
+  inclusive após serialização. Essa autorização serve só ao routing, sem spawn ou
+  nova coleta, e é removida quando o creep está vazio ou muda de missão.
+- Admissão, estimativa de TTL e entrega classificam os destinos pelo mesmo helper
+  de rota segura; distância irrestrita não pode escolher uma entrega mais longa.
+  A entrega continua revalidando recurso e capacidade para a carga inteira.
 - `lootStatus` mostra a fila e a sala atual.
 
 ## Out of scope
@@ -60,6 +68,10 @@ torres. Enquanto isso, os looters continuam pela rota longa.
 6. The smoke test asserts `0218: damage in a transit room closes the route again`.
 7. The smoke test asserts `0218: an aggressive owner's room stays out of the route while its towers have energy`.
 8. In-game: depois de `Hameln` resolvido, um looter vai de W4N48 a W7N48 pela rota de 5 salas.
+9. Smoke cobre entrega final após remoção da missão, serialização, expiração,
+   revogação por dano para múltiplos retornantes e limpeza após descarregar.
+10. Smoke ARK-346 admite a viagem e escolhe a entrega de duas salas seguras em vez
+    da mãe com rota de 17, sem mandar o looter voltar vazio com TTL 650.
 
 ## Constitution check
 
@@ -86,3 +98,8 @@ torres. Enquanto isso, os looters continuam pela rota longa.
 - `node --check`: 8 arquivos JS limpos; smoke: 14140 assertions verdes,
   das quais 32 cobrem a 0218.
 - Critério 8 continua pendente de deploy e observação in-game pelo lead.
+- Reparo do parecer `07-codexrev` (2026-11-09): três defeitos confirmados, com
+  regressões de trânsito/entrega e autorização automática (0219). `node --check`
+  limpo nos cinco JS alterados; smoke completo: 14213 assertions executadas
+  (contador instrumentado em memória, incluindo 16 sem log), exit 0.
+  Nenhum build, deploy ou acesso à rede nesta unidade.

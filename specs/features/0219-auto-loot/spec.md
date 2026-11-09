@@ -43,6 +43,10 @@ esperado positivo. Salas próprias e aliadas nunca são alvos automáticos.
   também corpos/CPU dos drainers quando o alvo ou trânsito exigirem drenagem.
   Adiar se não houver sala apta a spawnar drainer, a mãe estiver em defesa ou
   `loot.maxHaulers` for zero.
+- A detecção de perigo independe de `drain.enabled`. Alvo ou trânsito que
+  exijam drenagem não autorizam missão automática com drain desligado, limite
+  de drainers zero ou sem sala apta. Desligar drain ou zerar o limite após
+  admissão revoga um alvo automático ainda perigoso antes de ação/spawn.
 - Criar via `looting.startMission`, também usado por `global.lootRoom`, com
   drain, relay e trânsito 0216–0218 preservados. CPU `normal`/`full` para novas
   missões; atividade observada cancela missão automática. Revalidar aliança e
@@ -63,6 +67,9 @@ esperado positivo. Salas próprias e aliadas nunca são alvos automáticos.
 5. `autoLootStatus(room?)` expõe candidatas, ROI e última decisão;
    `Memory.stats.autoLoot` publica somente agregado e última decisão limitada.
 6. Novo subsistema no `main.js` usa `guard`; `node --check` e smoke verdes.
+7. Smoke rejeita torre energizada de dono agressivo com drain desligado,
+   rejeita limite zero e revoga a missão perigosa se drain for desligado após
+   admissão. A comparação econômica usa alvo passivo como caso sem drenagem.
 
 ## Constitution check
 
@@ -79,3 +86,11 @@ Não comprova lucro realizado nem cobertura contínua entre amostras.
 ## Open questions
 
 Nenhuma; defaults conservadores definidos acima.
+
+## Validation
+
+Reparo do parecer `07-codexrev` (2026-11-09): nenhum achado descartado. Cinco JS
+alterados passaram em `node --check`; smoke completo com 14213 assertions
+executadas (16 sem log, contadas em memória) e exit 0. Regressões adicionais
+de entrega/TTL e trânsito final documentadas na
+0218. Build/deploy e validação live não executados, conforme o contrato.
