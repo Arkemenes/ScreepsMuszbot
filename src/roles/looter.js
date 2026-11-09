@@ -12,6 +12,7 @@ const salvage = require("../utils/salvage");
 const roomCache = require("../utils/roomCache");
 const remotes = require("../rooms/remotes");
 const looting = require("../rooms/looting");
+const towerDrain = require("../rooms/towerDrain");
 const lootRelay = require("../rooms/lootRelay");
 const handoff = require("../utils/handoff");
 
@@ -316,6 +317,7 @@ function runRelay(creep, loot, link) {
 
 const looter = {
     run(creep) {
+        towerDrain.trackDamage(creep);
         let loot = looting.forCreep(creep);
         if (looting.checkHealth(loot, creep)) loot = null;
         const target = creep.memory.targetRoom;

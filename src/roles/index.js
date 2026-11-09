@@ -14,6 +14,7 @@ let creepLogic = {
     mineralMiner: require("./mineralMiner"),
     scout: require("./scout"),
     raider: require("./raider"),
+    towerDrainer: require("./towerDrainer"), // ROADMAP 0216
     looter: require("./looter"), // ROADMAP 0177
     helper: require("./helper"), // ROADMAP 0191
     squadDismantler: require("./squadDismantler"),

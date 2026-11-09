@@ -19501,3 +19501,208 @@ require("./activityPersistIntegrationCases")(PROJECT, assert);
 require("./highwayResourceCases")(PROJECT, assert);
 // ROADMAP 0215: isolated official-engine laboratory contracts.
 require("./simulationLabCases")(PROJECT, assert);
+
+// ROADMAP 0216: tower drain gates and role transitions.
+{
+    const drain = require(path.join(PROJECT, "src/rooms/towerDrain"));
+    const looting = require(path.join(PROJECT, "src/rooms/looting"));
+    const drainer = require(path.join(PROJECT, "src/roles/towerDrainer"));
+    const looter = require(path.join(PROJECT, "src/roles/looter"));
+    const cfg = require(path.join(PROJECT, "src/utils/config"));
+    const oldLoot = Memory.lootTargets;
+    const oldOpponents = Memory.opponents;
+    const oldRooms = Memory.rooms;
+    const oldGameRooms = Game.rooms;
+    const oldCreeps = Game.creeps;
+    const originalDrain = Memory.settings.drain;
+    const savedLoot = Memory.settings.loot;
+    Memory.settings.drain = Object.assign({}, originalDrain, { probeTicks: 0, maxTicks: 5000 });
+    const fresh = (name, opts) => {
+        Game.time++;
+        Memory.rooms = Object.assign({}, oldRooms, { [name]: { owner: opts.owner === undefined ? "Rival0216" : opts.owner,
+            controllerLevel: opts.level === undefined ? 5 : opts.level, numberOfTowers: (opts.towers || []).length } });
+        Memory.lootTargets = {};
+        Memory.opponents = {};
+        Game.creeps = {};
+        const room = { name, controller: { level: opts.level === undefined ? 5 : opts.level,
+            owner: opts.owner === null ? null : { username: opts.owner || "Rival0216" }, safeMode: opts.safeMode || 0 },
+            storage: { id: name + "Storage", pos: new RoomPosition(3, 3, name) },
+            find: (type) => type === FIND_STRUCTURES ? opts.towers || [] : type === FIND_HOSTILE_CREEPS ? opts.hostiles || [] : [] };
+        (opts.towers || []).forEach((tower) => { tower.room = room; });
+        Game.rooms = { [name]: room, DrainHome: { name: "DrainHome", controller: { my: true },
+            energyCapacityAvailable: 5000, energyAvailable: 5000,
+            find: (type) => type === FIND_MY_SPAWNS ? [{ id: "homeSpawn" }] : [] } };
+        Memory.rooms.DrainHome = {};
+        const loot = Memory.lootTargets[name] = { id: name, room: name, from: "DrainHome" };
+        const creep = { id: name + "Creep", name: name + "Creep", memory: { role: "towerDrainer", lootId: name,
+            targetRoom: name, home: "DrainHome", fromRoom: "DrainHome" }, room, pos: new RoomPosition(2, 3, name),
+            hits: 1000, hitsMax: 1000, fatigue: 0, body: [{ type: ATTACK, hits: 100 }, { type: HEAL, hits: 100 }],
+            notifyWhenAttacked() {}, heal() {}, suicide() { this.dead = true; }, moveTo(target) { this.moved = target; return OK; },
+            store: { getUsedCapacity: () => 0 } };
+        Game.creeps[creep.name] = creep;
+        return { room, loot, creep };
+    };
+    const tower = (name, energy, active, x, y) => ({ id: name, structureType: STRUCTURE_TOWER,
+        store: { energy }, pos: new RoomPosition(x || 40, y || 40, "unused"), isActive: () => active !== false });
+    const oldRequired = cfg.defaults.drain;
+    const withTowers = (room, towers) => { towers.forEach((t) => { t.pos = new RoomPosition(t.pos.x, t.pos.y, room.name); }); };
+
+    {
+        const t = tower("ac1", 500, true, 30, 30); const f = fresh("DrainAC1", { towers: [t] }); withTowers(f.room, [t]);
+        Memory.lootTargets[f.loot.id] = f.loot;
+        const mother = Game.rooms.DrainHome;
+        assert(looting.lootersWanted(mother) === 0 && f.loot.drain.phase === "probe",
+            "0216: looters are not spawned while a drain mission is not clear");
+    }
+    {
+        const t = tower("ac2", 500, true, 40, 40); const f = fresh("DrainAC2", { towers: [t] }); withTowers(f.room, [t]);
+        f.creep.pos = new RoomPosition(1, 1, f.room.name); f.room.storage.pos = new RoomPosition(3, 3, f.room.name);
+        drainer.run(f.creep);
+        assert(f.loot.drain.phase === "clear" && Memory.opponents.Rival0216.state === "passive",
+            "0216: a probe that took no damage up to the loot target becomes clear");
+    }
+    {
+        const t = tower("ac3", 500, true, 10, 10); const f = fresh("DrainAC3", { towers: [t] }); withTowers(f.room, [t]);
+        f.creep.pos = new RoomPosition(15, 15, f.room.name); f.creep.hits = 900;
+        drainer.run(f.creep); Game.time++; f.creep.hits = 800;
+        drainer.run(f.creep); Game.time++; drainer.run(f.creep);
+        assert(f.loot.drain.phase === "drain" && f.creep.moved && f.creep.moved.getRangeTo(t) >= 20,
+            "0216: a damaged probe switches to drain and holds a tile at range 20+ from every tower");
+    }
+    {
+        const t = tower("ac4", 500, true, 10, 10); const f = fresh("DrainAC4", { towers: [t] }); withTowers(f.room, [t]);
+        f.loot.drain = { phase: "drain", since: Game.time, energyBaseline: 500 };
+        const routing = require(path.join(PROJECT, "src/utils/routing"));
+        const savedTravel = routing.travelToRoom;
+        let returnedTo = null;
+        routing.travelToRoom = (creep, room) => { returnedTo = room; return OK; };
+        f.creep.hits = 400; drainer.run(f.creep);
+        const retreated = f.creep.memory.retreating && returnedTo === "DrainHome";
+        f.creep.room = Game.rooms.DrainHome; f.creep.hits = 980; Game.time++;
+        drainer.run(f.creep);
+        routing.travelToRoom = savedTravel;
+        assert(!!retreated && !f.creep.memory.retreating && returnedTo === f.loot.room,
+            "0216: the drainer retreats below retreatRatio and returns once healed");
+    }
+    {
+        const low = tower("ac5low", 9, true, 40, 40); const inactive = tower("ac5inactive", 1000, false, 42, 42);
+        const f = fresh("DrainAC5", { towers: [low, inactive] }); withTowers(f.room, [low, inactive]);
+        f.loot.drain = { phase: "drain", since: Game.time };
+        drainer.run(f.creep);
+        assert(f.loot.drain.phase === "clear" && drain.activeTowers(f.room).length === 0,
+            "0216: active towers under 10 energy make the mission clear, inactive ones are ignored");
+    }
+    {
+        const runAbort = (name, opts, reason) => {
+            const t = tower(name + "T", 500, true, 40, 40); const f = fresh(name, Object.assign({ towers: [t] }, opts)); withTowers(f.room, [t]);
+            f.loot.drain = { phase: "drain", since: Game.time, energyBaseline: 500 };
+            if (opts.refill) t.store.energy = 700;
+            drainer.run(f.creep);
+            return !Memory.lootTargets[f.loot.id] && f.loot.drain.reason.indexOf(reason) >= 0;
+        };
+        const safe = runAbort("DrainAC6Safe", { safeMode: 100 }, "safe mode");
+        const armed = runAbort("DrainAC6Armed", { hostiles: [{ body: [{ type: ATTACK, hits: 100 }] }] }, "armed hostile");
+        const refill = runAbort("DrainAC6Refill", { refill: true }, "energy increased");
+        assert(safe && armed && refill,
+            "0216: safe mode, armed hostiles or rising tower energy abort the drain");
+    }
+    {
+        const noOwner = tower("ac7n", 500, true); const a = fresh("DrainAC7N", { owner: null, towers: [noOwner] }); withTowers(a.room, [noOwner]);
+        const empty = tower("ac7e", 0, true); const b = fresh("DrainAC7E", { towers: [empty] }); withTowers(b.room, [empty]);
+        const low = tower("ac7l", 500, true); const c = fresh("DrainAC7L", { level: 2, towers: [low] }); withTowers(c.room, [low]);
+        assert(!drain.required(a.loot) && !drain.required(b.loot) && !drain.required(c.loot),
+            "0216: a room with no owner, no energized tower or an RCL that cannot run towers skips the drain");
+    }
+    {
+        const t = tower("ac8", 500, true, 40, 40); const f = fresh("DrainAC8", { towers: [t] }); withTowers(f.room, [t]);
+        f.creep.pos = new RoomPosition(1, 1, f.room.name); f.room.storage.pos = new RoomPosition(3, 3, f.room.name);
+        drainer.run(f.creep);
+        assert(Memory.opponents.Rival0216.state === "passive" && Memory.opponents.Rival0216.room === f.room.name,
+            "0216: a probe with no damage marks the owner passive");
+    }
+    {
+        const t = tower("ac9", 500, true); const f = fresh("DrainAC9", { towers: [t] }); withTowers(f.room, [t]);
+        Memory.opponents.Rival0216 = { state: "passive", tick: Game.time - 100000, room: f.room.name };
+        assert(looting.lootersWanted(Game.rooms.DrainHome) === 3 && !f.loot.drain,
+            "0216: a passive owner skips the drainer and releases looters at once");
+    }
+    {
+        const t = tower("ac10", 500, true); const f = fresh("DrainAC10", { towers: [t] }); withTowers(f.room, [t]);
+        Memory.opponents.Rival0216 = { state: "passive", tick: Game.time - 10, room: f.room.name };
+        const c = Object.assign({}, f.creep, { memory: { role: "looter" }, hits: 1000 });
+        drain.trackDamage(c); Game.time++; c.hits = 900; drain.trackDamage(c);
+        assert(Memory.opponents.Rival0216.state === "aggressive" && looting.lootersWanted(Game.rooms.DrainHome) === 0,
+            "0216: losing hits in a passive owner's room marks it aggressive and restores the gate");
+    }
+    {
+        const t = tower("ac11", 500, true); const f = fresh("DrainAC11", { towers: [t] }); withTowers(f.room, [t]);
+        f.creep.hits = 500; drain.trackDamage(f.creep);
+        assert(!Memory.opponents.Rival0216,
+            "0216: arriving already damaged does not mark the owner aggressive");
+    }
+    {
+        const t = tower("rExit", 500, true, 40, 40); const f = fresh("DrainExit", { towers: [t] }); withTowers(f.room, [t]);
+        f.loot.drain = { phase: "probe", since: Game.time, spawned: 1 };
+        f.creep.pos = new RoomPosition(0, 20, f.room.name);
+        f.creep.move = (dir) => { f.creep.stepped = dir; return OK; };
+        drainer.run(f.creep);
+        assert(f.creep.stepped !== undefined && !f.loot.drain.edgeTicks,
+            "0216: a drainer on an exit tile steps off it instead of resting there");
+    }
+    {
+        const off = tower("rOff", 900, false, 40, 40); const on = tower("rOn", 900, true, 41, 41);
+        const f = fresh("DrainRcl", { level: 3, towers: [off, on] }); withTowers(f.room, [off, on]);
+        const active = drain.activeTowers(f.room);
+        assert(active.length === 1 && active[0].id === "rOn",
+            "0216: the RCL limit keeps the towers that are really active");
+    }
+    {
+        const t = tower("rMine", 500, true); const f = fresh("DrainMine", { towers: [t] }); withTowers(f.room, [t]);
+        f.room.controller.my = true;
+        const c = Object.assign({}, f.creep, { memory: { role: "looter" }, hits: 1000 });
+        drain.trackDamage(c); Game.time++; c.hits = 900; drain.trackDamage(c);
+        assert(!Memory.opponents.Rival0216,
+            "0216: losing hits in my own room never creates an opponent record");
+    }
+    {
+        const t = tower("rRefill", 500, true, 40, 40); const f = fresh("DrainLow", { towers: [t] }); withTowers(f.room, [t]);
+        f.loot.drain = { phase: "drain", since: Game.time, energyBaseline: 500 };
+        t.store.energy = 200; drainer.run(f.creep);
+        const alive = !!Memory.lootTargets[f.loot.id];
+        Game.time++; t.store.energy = 350; drainer.run(f.creep);
+        assert(alive && !Memory.lootTargets[f.loot.id],
+            "0216: a refill of drained towers aborts even below the first reading");
+    }
+    {
+        const t = tower("rSpawn", 500, true, 40, 40); const f = fresh("DrainSpawn", { towers: [t] }); withTowers(f.room, [t]);
+        const savedSpawnRoom = drain.spawnRoom;
+        const home = Game.rooms.DrainHome;
+        drain.spawnRoom = () => home;
+        const census = require(path.join(PROJECT, "src/utils/census"));
+        const savedAll = census.all;
+        census.all = () => [];
+        const first = drainer.spawnData(home); const second = drainer.spawnData(home);
+        census.all = savedAll; drain.spawnRoom = savedSpawnRoom;
+        f.creep.pos = new RoomPosition(20, 20, f.room.name);
+        drainer.run(f.creep); Game.time++; drainer.run(f.creep);
+        assert(first && second && first.memory.lootId === f.loot.id && f.loot.drain.spawned === 1,
+            "0216: only a drainer that really exists consumes the mission allowance");
+    }
+    {
+        const remotes = require(path.join(PROJECT, "src/rooms/remotes"));
+        const tiers = require(path.join(PROJECT, "src/utils/resourceTiers"));
+        const t = tower("rEco", 500, true, 40, 40); const f = fresh("DrainEco", { towers: [t] }); withTowers(f.room, [t]);
+        const savedDistance = remotes.roomDistance, savedSnapshot = tiers.getEconomySnapshot;
+        remotes.roomDistance = () => 1;
+        tiers.getEconomySnapshot = () => ({ state: "stable" });
+        const stable = drain.spawnRoom(f.loot);
+        tiers.getEconomySnapshot = () => ({ state: "critical" });
+        const critical = drain.spawnRoom(f.loot);
+        remotes.roomDistance = savedDistance; tiers.getEconomySnapshot = savedSnapshot;
+        assert(stable && stable.name === "DrainHome" && critical === null,
+            "0216: a spawn room in critical economy is not chosen");
+    }
+    Memory.lootTargets = oldLoot; Memory.opponents = oldOpponents; Memory.rooms = oldRooms;
+    Game.rooms = oldGameRooms; Game.creeps = oldCreeps; Memory.settings.drain = originalDrain;
+    Memory.settings.loot = savedLoot;
+}

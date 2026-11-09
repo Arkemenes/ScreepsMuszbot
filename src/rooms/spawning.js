@@ -165,16 +165,18 @@ const idleVerdict = {};
 const noDemand = {};
 
 function lootSignature() {
-    let missions = Memory.lootTarget ? 1 : 0;
-    for (const id in Memory.lootTargets) missions++;
-    return missions;
+    const drain = require("./towerDrain");
+    return Object.values(Memory.lootTargets || {}).map((loot) =>
+        [loot.id, loot.drain && loot.drain.phase || "", drain.state(
+            (Memory.rooms[loot.room] || {}).owner) || ""].join(":"))
+        .sort().join("|");
 }
 
 function roleWanted(room, kind, needsNow) {
     const role = creepLogic[kind];
     if (!role) return false;
     const ttl = cacheTicks();
-    const sig = kind === "looter" ? lootSignature() : 0;
+    const sig = kind === "looter" || kind === "towerDrainer" ? lootSignature() : 0;
     const slot = noDemand[room.name];
     if (slot && slot.needs === needsNow && slot[kind] !== undefined && slot[kind].sig === sig &&
         Game.time >= slot[kind].tick && Game.time - slot[kind].tick < ttl) {
@@ -196,6 +198,7 @@ function idleHolds(room, needsNow, creepsNow) {
         verdict.creeps === creepsNow &&
         Game.time >= verdict.tick &&
         !raiding.hasPendingSquad(room) &&
+        !roleWanted(room, "towerDrainer", needsNow) &&
         !roleWanted(room, "looter", needsNow) &&
         !roleWanted(room, "helper", needsNow);
 }
@@ -337,7 +340,8 @@ function buildRequests(room, underAttack, needsNow) {
             type === "pioneer" ||
             type === "helper" ||
             queued[type] ||
-            (type === "looter" && !roleWanted(room, "looter", needsNow))
+            (type === "looter" && !roleWanted(room, "looter", needsNow)) ||
+            (type === "towerDrainer" && !roleWanted(room, "towerDrainer", needsNow))
         ) {
             continue;
         }

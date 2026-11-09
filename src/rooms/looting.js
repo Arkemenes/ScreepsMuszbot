@@ -195,13 +195,19 @@ function checkHealth(loot, creep) {
 // How many looters `motherRoom` should still spawn.
 function candidates(motherRoom) {
     const entries = Object.values(missions()).filter((m) => m.from === motherRoom.name && !checkHealth(m));
+    const towerDrain = require("./towerDrain");
+    for (const entry of entries) {
+        if (towerDrain.required(entry)) towerDrain.begin(entry);
+        else if (entry.drain && entry.drain.phase !== "clear") towerDrain.transition(entry, "clear");
+    }
     const mem = Memory.rooms[motherRoom.name];
     if (mem && mem.defenseActive) return [];
     // looting is optional: no new looters while the CPU bucket is in its critical band
     if (config.get("cpu.pauseLootersInCritical", true) && require("../utils/cpuTier").band() === "critical") return [];
     const limit = config.get("loot.maxHaulers", 3);
     return entries.map((entry) => ({ entry, count: looters(entry).length }))
-        .filter(({ count }) => count < limit);
+        .filter(({ entry, count }) => count < limit &&
+            (!entry.drain || entry.drain.phase === "clear" || entry.drain.phase === "aborted"));
 }
 
 function lootersWanted(motherRoom) {
@@ -262,16 +268,19 @@ global.lootRoom = function (targetRoomName, motherRoomName, opts) {
         return;
     }
     const relayOff = !!opts && opts.relay === false;
+    const drainOff = !!opts && opts.drain === false;
     const existing = findMission(targetRoomName, mother);
     if (existing) {
         if (relayOff) existing.relay = false;
         else if (opts && opts.relay === true) delete existing.relay;
+        if (drainOff) { existing.noDrain = true; delete existing.drain; }
         console.log(`[loot] ${existing.id}: ${mother} is already looting ${targetRoomName}`);
         return existing.id;
     }
     const id = nextId();
-    missions()[id] = relayOff ? { id, room: targetRoomName, from: mother, relay: false }
-        : { id, room: targetRoomName, from: mother };
+    missions()[id] = { id, room: targetRoomName, from: mother };
+    if (relayOff) missions()[id].relay = false;
+    if (drainOff) missions()[id].noDrain = true;
     console.log(`[loot] ${id}: ${mother} will send up to ${config.get("loot.maxHaulers", 3)} looters to empty ${targetRoomName}`);
     return id;
 };
@@ -293,13 +302,16 @@ global.lootStatus = function (targetRoomName) {
         return [];
     }
     const lootRelay = require("./lootRelay"); // lazy: lootRelay -> routing -> remotes
+    const towerDrain = require("./towerDrain");
     return entries.map((loot) => {
         const count = looters(loot).length;
         const relay = lootRelay.describe(loot);
+        const drain = towerDrain.status(loot);
         console.log(`[loot] ${loot.id}: ${loot.from} -> ${loot.room}: ${count} looter(s) out` +
             (relay ? `, relay ${relay.segments} segments over ${relay.length} tiles, handoffs ` +
-                (relay.handoffs.join(" ") || "-") : loot.relay === false ? ", relay off" : ""));
-        return { id: loot.id, room: loot.room, from: loot.from, looters: count, relay };
+                (relay.handoffs.join(" ") || "-") : loot.relay === false ? ", relay off" : "") +
+            `, drain ${drain.phase} @ ${drain.tick || "-"}, tower energy ${drain.towerEnergy.join("/") || "-"}`);
+        return { id: loot.id, room: loot.room, from: loot.from, looters: count, relay, drain };
     });
 };
 

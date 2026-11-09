@@ -932,6 +932,19 @@ const defaults = {
         // Presence of towers/armed creeps never pauses a loot mission.
         cancelHpRatio: 0.5,
     },
+    drain: {
+        enabled: true,
+        body: { tough: 12, heal: 12, move: 25, attack: 1 },
+        retreatRatio: 0.5,
+        returnRatio: 0.95,
+        probeTicks: 10,
+        probeArrivalRange: 3,
+        holdRange: 20,
+        minTowerEnergy: 10,
+        towerRefillMargin: 100,
+        maxDrainers: 2,
+        maxTicks: 5000,
+    },
     squad: {
         // average hits/hitsMax across living squad members below which a
         // retreat is considered (utils/squad.js, ROADMAP 0032 Fase 4) -

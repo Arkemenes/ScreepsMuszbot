@@ -109,6 +109,10 @@ const TITLE_POOLS = {
         part1: ["Plunderer", "Scavenger", "Salvager", "Reaver"],
         part2: ["of the Spoils", "of the Emptied Vault", "of the Long Haul", "of the Fallen Hold"],
     },
+    towerDrainer: {
+        part1: ["Decoy", "Bulwark", "Bait", "Tower Bane"],
+        part2: ["of the Turrets", "of the Siege", "of the Long Stand", "of the Drawn Fire"],
+    },
     "reserver:contest": {
         part1: ["Conqueror", "Usurper", "Warlord", "Besieger"],
         part2: ["of the Long Siege", "of the Broken Claim", "of the Contested Crown", "of the Grudge"],
