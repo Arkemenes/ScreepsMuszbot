@@ -10,7 +10,6 @@ const names = require("../utils/names");
 const config = require("../utils/config");
 const salvage = require("../utils/salvage");
 const roomCache = require("../utils/roomCache");
-const remotes = require("../rooms/remotes");
 const looting = require("../rooms/looting");
 const towerDrain = require("../rooms/towerDrain");
 const lootRelay = require("../rooms/lootRelay");
@@ -53,8 +52,8 @@ function cargoResource(creep) {
 }
 
 // ROADMAP 0192: an empty looter goes out only with life for the round trip to the
-// mission room and back home; otherwise it retires. The check only gets stricter as
-// it walks (life falls faster than the distance), so it never flips back and forth -
+// mission room and a delivery room; otherwise it retires. Estimate from the target
+// rather than the room it is currently in to avoid flipping back and forth -
 // live 2026-10-23, a dying looter crossing W7N49/W8N49 every few ticks (mustHeadHome
 // measures from the room it stands in) made the router mark W8N49 a dead end.
 function tripTooLongNow(creep) {
@@ -63,7 +62,7 @@ function tripTooLongNow(creep) {
     const target = creep.memory.targetRoom;
     const home = creep.memory.home;
     if (!target || !home) return false;
-    const hops = remotes.roomDistance(creep.room.name, target) + remotes.roomDistance(target, home);
+    const hops = looting.tripHops(creep.room.name, target) + looting.returnHops(target, home);
     return ttl < hops * config.get("loot.ticksPerHop", 50) + config.get("loot.returnMargin", 50);
 }
 
@@ -72,7 +71,7 @@ function mustHeadHomeNow(creep) {
     const ttl = creep.ticksToLive;
     if (!ttl) return false;
     const dest = deliveryDestination(creep, cargoResource(creep) || RESOURCE_ENERGY);
-    const hops = remotes.roomDistance(creep.room.name, dest ? dest.pos.roomName : creep.memory.home);
+    const hops = looting.tripHops(creep.room.name, dest ? dest.pos.roomName : creep.memory.home);
     return ttl < hops * config.get("loot.ticksPerHop", 50) + config.get("loot.returnMargin", 50);
 }
 
@@ -124,16 +123,18 @@ function unload(creep) {
 }
 
 function retire(creep) {
+    // ARK-346: any room of ours with a spawn will do, the trip home is only CPU
+    const mine = creep.room.controller && creep.room.controller.my;
+    const spawn = mine ? creep.pos.findClosestByRange(FIND_MY_SPAWNS) : null;
+    if (spawn) {
+        if (spawn.recycleCreep(creep) === ERR_NOT_IN_RANGE) creep.moveTo(spawn, { range: 1, reusePath: 10 });
+        return;
+    }
     if (creep.room.name !== creep.memory.home) {
         travel(creep, creep.memory.home);
         return;
     }
-    const spawn = creep.pos.findClosestByRange(FIND_MY_SPAWNS);
-    if (!spawn) {
-        creep.suicide();
-        return;
-    }
-    if (spawn.recycleCreep(creep) === ERR_NOT_IN_RANGE) creep.moveTo(spawn, { range: 1, reusePath: 10 });
+    creep.suicide();
 }
 
 function take(creep, pile) {

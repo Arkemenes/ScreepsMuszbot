@@ -14646,6 +14646,191 @@ function mineralStore(resources, freeCap) {
         const dying = tripLife(120); // 1 hop out + 1 back = 2 x 50 + 50 > 120
         assert(fresh === RN + ":false" && dying === "null:true",
             "0192: an empty looter without life for the round trip retires instead of heading out (" + fresh + ", " + dying + ")");
+
+        // ARK-346: the life checks follow the route the bot really walks
+        const routingMod346 = require(path.join(PROJECT, "src/utils/routing"));
+        const savedFindRoute346 = routingMod346.findRoute;
+        const longRoute346 = Array.from({ length: 12 }, (_, i) => ({ room: "Hop346-" + i, exit: 1 }));
+        try {
+            routingMod346.findRoute = () => longRoute346;
+            const shortMapOnly = tripLife(400); // the shortest route alone would need only 150
+            const longEnough = tripLife(1300); // 2 x 12 x 50 + 50 = 1250
+            assert(shortMapOnly === "null:true" && longEnough === RN + ":false",
+                "ARK-346: a looter without life for the routed round trip retires instead of heading out (" +
+                    shortMapOnly + ", " + longEnough + ")");
+            const loaded = mkLooter(lootRoomObj, { energy: 50 }, 0).c;
+            loaded.name = "loaded346";
+            loaded.ticksToLive = 400; // 12 x 50 + 50 = 650 to get home by the real route
+            Game.time++;
+            assert(looterMod.headroom(loaded).mustHeadHome,
+                "ARK-346: a loaded looter heads home by the routed distance");
+            routingMod346.findRoute = () => null;
+            assert(tripLife(1400) === RN + ":false",
+                "ARK-346: with no policy route the shortest map route still decides");
+        } finally {
+            routingMod346.findRoute = savedFindRoute346;
+        }
+        let recycledAt346 = null;
+        const ownRoom346 = { name: "OwnRoom346", find: () => [], controller: { my: true } };
+        Game.time++;
+        const passing346 = mkLooter(ownRoom346, {}, 500).c;
+        passing346.memory.lootId = "gone346";
+        passing346.pos.findClosestByRange = () => ({ recycleCreep: (c) => { recycledAt346 = c.room.name; return OK; } });
+        travelledTo = null;
+        looterMod.run(passing346);
+        assert(recycledAt346 === "OwnRoom346" && travelledTo === null,
+            "ARK-346: a retiring looter is recycled in any room of ours with a spawn");
+    }
+
+    // ARK-346: a distant mother may use a much closer delivery room, without a spawn.
+    {
+        const cfg = require(path.join(PROJECT, "src/utils/config"));
+        const remotesMod = require(path.join(PROJECT, "src/rooms/remotes"));
+        const tier = require(path.join(PROJECT, "src/utils/cpuTier"));
+        const saved = { rooms: Game.rooms, targets: Memory.lootTargets, creeps: Game.creeps,
+            settings: Memory.settings, bucket: Game.cpu.bucket,
+            route: routingMod.findRoute, distance: remotesMod.roomDistance, log: console.log };
+        const target = "Target346";
+        const near = "Return346";
+        const full = "Full346";
+        const terminalOnly = "Terminal346";
+        const container = { structureType: STRUCTURE_CONTAINER, store: { getFreeCapacity: () => 5000 } };
+        const nearRoom = { name: near, controller: { my: true },
+            find: (type) => type === FIND_STRUCTURES ? [container] : [] };
+        const mission = { id: "trip346", room: target, from: "LootMother", noDrain: true, relay: false };
+        const mother = { ...lootMother, energyAvailable: 1000 };
+        const warnings = [];
+        let returnSearches = 0;
+        Game.rooms = { LootMother: mother, [near]: nearRoom,
+            [full]: { name: full, controller: { my: true }, find: () => [],
+                storage: { store: { getFreeCapacity: () => 0 } } },
+            [terminalOnly]: { name: terminalOnly, controller: { my: true }, find: () => [],
+                terminal: { store: { getFreeCapacity: () => 5000 } } } };
+        Game.creeps = {};
+        Memory.lootTargets = { [mission.id]: mission };
+        Memory.settings = { ...saved.settings, loot: { ...saved.settings.loot,
+            returnRoomCacheTicks: 50, deliveryCacheTicks: 1, headroomRecheckTicks: 1 },
+            cpu: { ...saved.settings.cpu, bands: { hysteresis: 0, exitHeadroom: null } } };
+        Game.cpu.bucket = 6000;
+        remotesMod.roomDistance = (from, to) => from === to ? 0 : 1;
+        routingMod.findRoute = (from, to) => {
+            if (from === target) returnSearches++;
+            const hops = from === to ? 0 : from === target && to === near ? 2
+                : from === target && (to === full || to === terminalOnly) ? 1 : 17;
+            return Array.from({ length: hops }, (_, i) => ({ room: "Trip346-" + i, exit: 1 }));
+        };
+        console.log = (line) => {
+            if (line.startsWith("[loot]")) warnings.push(line);
+            else saved.log(line);
+        };
+        const probe = (ttl) => {
+            const c = mkLooter(mother, {}, 500).c;
+            c.name = "returnProbe346";
+            c.memory.lootId = mission.id;
+            c.memory.targetRoom = target;
+            c.ticksToLive = ttl;
+            return looterMod.headroom(c).tripTooLong;
+        };
+        try {
+            Game.time++; tier.reset();
+            // 17 out + 2 back needs 1000 ticks, instead of 1750 to return to the mother.
+            const nearEnough = !probe(1100);
+            const stillTooOld = probe(950);
+            assert(nearEnough && stillTooOld,
+                "ARK-346: the return leg counts the nearest owned room able to receive cargo, not only home");
+            const firstSearches = returnSearches;
+            delete Game.rooms[near];
+            Game.time += 2; // past deliveryCacheTicks, inside returnRoomCacheTicks
+            const cached = !probe(1100);
+            assert(cached && returnSearches === firstSearches,
+                "ARK-346: return-room searches are shared per target within returnRoomCacheTicks");
+            Game.time += cfg.get("loot.returnRoomCacheTicks");
+            const impossible = looting.lootersWanted(mother) === 0 && !looterMod.spawn(mother) &&
+                looterMod.spawnData(mother) === null && Memory.lootTargets[mission.id] === mission;
+            assert(impossible,
+                "ARK-346: a mission no fresh looter can complete spawns no looter and is not deleted");
+            const field = mkLooter({ ...lootRoomObj, name: target }, {}, 500);
+            field.c.name = "field346";
+            field.c.memory.lootId = mission.id;
+            field.c.memory.targetRoom = target;
+            looterMod.run(field.c);
+            assert(field.actions.length > 0 && !field.c.memory.unloading && Memory.lootTargets[mission.id] === mission,
+                "ARK-346: an impossible fresh trip does not cancel a looter already at the target");
+            const firstWarnings = warnings.filter((line) => line.includes(mission.id)).length;
+            Game.time += 2; // delivery cache expiry must not reset the warning interval
+            looting.lootersWanted(mother);
+            const quietWarnings = warnings.filter((line) => line.includes(mission.id)).length;
+            Game.time += CREEP_LIFE_TIME;
+            looting.lootersWanted(mother);
+            assert(firstWarnings === 1 && quietWarnings === 1 &&
+                warnings.filter((line) => line.includes(mission.id)).length === 2,
+                "ARK-346: impossible-trip warnings are limited to one per mission per 1500 ticks");
+            Game.rooms[near] = nearRoom;
+            Game.time += cfg.get("loot.returnRoomCacheTicks");
+            assert(looting.lootersWanted(mother) === cfg.get("loot.maxHaulers") && looterMod.spawn(mother) &&
+                looterMod.spawnData(mother).memory.lootId === mission.id,
+                "ARK-346: a mission a fresh looter can complete still spawns looters");
+            Memory.settings.loot.returnMargin = 550; // 19 x 50 + 550 = exactly 1500
+            assert(looting.lootersWanted(mother) === 0 && !looterMod.spawn(mother) &&
+                looterMod.spawnData(mother) === null && Memory.lootTargets[mission.id] === mission,
+                "ARK-346: a trip consuming the entire lifetime cannot enter a spawn-recycle loop");
+            Memory.settings.loot.returnMargin = 501; // only 49 ticks left for the initial room
+            assert(looting.lootersWanted(mother) === 0 && looterMod.spawnData(mother) === null,
+                "ARK-346: a fresh trip needs a full room traversal of spare life before admission");
+            Memory.settings.loot.returnMargin = 500; // 19 x 50 + 500 + 50 traversal = 1500
+            assert(looting.lootersWanted(mother) > 0 && looterMod.spawn(mother) &&
+                looterMod.spawnData(mother).memory.lootId === mission.id &&
+                !probe(CREEP_LIFE_TIME - cfg.get("loot.ticksPerHop")),
+                "ARK-346: an admitted looter still passes the life check after crossing its initial room");
+            Memory.settings.loot.ticksPerHop = 60;
+            Memory.settings.loot.returnMargin = 300; // 19 x 60 + 300 + 60 traversal = 1500
+            const fitsWithTraversal = looting.lootersWanted(mother) > 0;
+            Memory.settings.loot.returnMargin++;
+            assert(fitsWithTraversal && looting.lootersWanted(mother) === 0,
+                "ARK-346: the admission traversal buffer follows configured ticksPerHop and returnMargin");
+            delete Memory.settings.loot.ticksPerHop;
+            Memory.settings.loot.returnMargin = 50;
+
+            Game.rooms = {};
+            Game.time += cfg.get("loot.returnRoomCacheTicks");
+            assert(looting.returnHops(target, "LootMother") === 17 && looting.returnHops(target, near) === 2,
+                "ARK-346: no receiving room falls back to each caller's home even with a shared target cache");
+
+            let roomScans = 0;
+            Game.rooms = { [near]: { ...nearRoom, storage: { store: {
+                getFreeCapacity: () => { roomScans++; return 5000; },
+            } } } };
+            Memory.settings.loot.returnRoomCacheRooms = 2;
+            looting.returnHops("CacheA346", "LootMother");
+            looting.returnHops("CacheA346", "LootMother");
+            looting.returnHops("CacheB346", "LootMother");
+            looting.returnHops("CacheC346", "LootMother");
+            looting.returnHops("CacheA346", "LootMother");
+            assert(roomScans === 4,
+                "ARK-346: return-room cache eviction keeps the configured room bound");
+
+            Game.rooms = { LootMother: mother };
+            Memory.settings.loot.spawnTripLogCacheMissions = 2;
+            Memory.lootTargets = Object.fromEntries([0, 1, 2, 3].map((i) => {
+                const id = "bounded346-" + i;
+                return [id, { ...mission, id, room: "Far346-" + i }];
+            }));
+            const boundedWarnings = () => warnings.filter((line) => line.includes("bounded346-"));
+            Game.time += CREEP_LIFE_TIME;
+            looting.lootersWanted(mother);
+            looting.lootersWanted(mother);
+            const firstBounded = boundedWarnings().length;
+            Game.time += CREEP_LIFE_TIME;
+            looting.lootersWanted(mother);
+            assert(firstBounded === 2 && new Set(boundedWarnings().slice(0, 2)).size === 2 &&
+                boundedWarnings().length === 4,
+                "ARK-346: a full warning cache suppresses new warnings until old entries expire");
+        } finally {
+            Game.rooms = saved.rooms; Memory.lootTargets = saved.targets; Game.creeps = saved.creeps;
+            Memory.settings = saved.settings; Game.cpu.bucket = saved.bucket;
+            routingMod.findRoute = saved.route; remotesMod.roomDistance = saved.distance;
+            console.log = saved.log; tier.reset(); Game.time++;
+        }
     }
 
     tower.store = { energy: 500 };

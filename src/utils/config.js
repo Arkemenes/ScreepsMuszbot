@@ -914,6 +914,10 @@ const defaults = {
         returnMargin: 50,
         // Heap reuse of a looter's delivery pick, including across room changes.
         deliveryCacheTicks: 20,
+        // ARK-346: share prospective return routes across looters and spawn checks.
+        returnRoomCacheTicks: 50,
+        returnRoomCacheRooms: 100,
+        spawnTripLogCacheMissions: 100,
         // ROADMAP 0188: a looter keeps its pile this long before a new path search
         pileRepickTicks: 10,
         // ROADMAP 0189: on the way out, take drops/tombstones/ruins this close; 0 = off

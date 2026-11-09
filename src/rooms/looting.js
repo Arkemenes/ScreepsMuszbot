@@ -17,6 +17,16 @@ const remotes = require("./remotes");
 // withdraw() is refused by the engine for these
 const NOT_WITHDRAWABLE = [STRUCTURE_NUKER, STRUCTURE_POWER_BANK, STRUCTURE_INVADER_CORE];
 
+// ARK-346: use the route the bot walks, with the shortest map route as a floor
+// when no policy route exists. Lazy require: routing depends on remotes.
+function tripHops(fromRoom, toRoom) {
+    const shortest = remotes.roomDistance(fromRoom, toRoom);
+    if (fromRoom === toRoom) return shortest;
+    const routing = require("../utils/routing");
+    const route = routing.findRoute(fromRoom, toRoom, { allowUnplannedHop: true, incrementalRoute: true });
+    return Array.isArray(route) ? Math.max(shortest, route.length) : shortest;
+}
+
 function lootResource(pile) {
     const eligible = (resource, amount) => amount > 0 &&
         (resource !== RESOURCE_ENERGY || amount >= config.get("loot.minEnergyAmount", 30));
@@ -24,6 +34,40 @@ function lootResource(pile) {
         return eligible(pile.resourceType, pile.amount) ? pile.resourceType : null;
     }
     return pile.store && Object.keys(pile.store).find((r) => eligible(r, pile.store[r])) || null;
+}
+
+function receivingStore(room, resource, required, creep) {
+    const available = (s) => s && s.store && s.store.getFreeCapacity(resource) >= required;
+    if (available(room.storage)) return room.storage;
+    let target = null;
+    let range = Infinity;
+    for (const s of roomCache.structures(room)) {
+        if (s.structureType !== STRUCTURE_CONTAINER || !available(s)) continue;
+        const distance = creep && room.name === creep.room.name ? creep.pos.getRangeTo(s) : 0;
+        if (!target || distance < range) { target = s; range = distance; }
+    }
+    return target;
+}
+
+// Prospective cargo is unknown: require some free storage/container capacity.
+// Actual delivery still checks the resource and the entire load live.
+const returnRooms = new Map(); // target room -> { tick, hops }, independent of mother
+function returnHops(targetRoom, home) {
+    const ttl = config.get("loot.returnRoomCacheTicks", 50);
+    let memo = returnRooms.get(targetRoom);
+    if (!memo || Game.time < memo.tick || Game.time - memo.tick >= ttl) {
+        let hops = Infinity;
+        for (const name in Game.rooms) {
+            const room = Game.rooms[name];
+            if (!room.controller || !room.controller.my || !receivingStore(room, undefined, 1)) continue;
+            hops = Math.min(hops, tripHops(targetRoom, name));
+        }
+        memo = { tick: Game.time, hops };
+        const maxRooms = Math.max(1, Math.floor(config.get("loot.returnRoomCacheRooms", 100)));
+        if (returnRooms.size >= maxRooms) returnRooms.clear();
+        returnRooms.set(targetRoom, memo);
+    }
+    return Number.isFinite(memo.hops) ? memo.hops : tripHops(targetRoom, home);
 }
 
 // Prefer the closest owned room that can receive the entire cargo, then storage
@@ -37,16 +81,7 @@ function deliveryDestination(creep, resource) {
         if (!room.controller || !room.controller.my) continue;
         const hops = remotes.roomDistance(creep.room.name, name);
         if (!Number.isFinite(hops) || hops > bestHops) continue;
-        const available = (s) => s && s.store && s.store.getFreeCapacity(resource) >= required;
-        let target = available(room.storage) ? room.storage : null;
-        if (!target) {
-            let range = Infinity;
-            for (const s of roomCache.structures(room)) {
-                if (s.structureType !== STRUCTURE_CONTAINER || !available(s)) continue;
-                const distance = name === creep.room.name ? creep.pos.getRangeTo(s) : 0;
-                if (!target || distance < range) { target = s; range = distance; }
-            }
-        }
+        const target = receivingStore(room, resource, required, creep);
         if (!target) continue;
         if (!best || hops < bestHops || name === creep.memory.home) {
             best = target;
@@ -204,6 +239,27 @@ function checkHealth(loot, creep) {
     return true;
 }
 
+const tripWarnings = new Map(); // mission id -> last log tick; heap only
+function freshTripFits(entry) {
+    const hops = tripHops(entry.from, entry.room) + returnHops(entry.room, entry.from);
+    // Reserve the initial room crossing: TTL falls before the hop count does.
+    const required = (hops + 1) * config.get("loot.ticksPerHop", 50) + config.get("loot.returnMargin", 50);
+    if (required <= CREEP_LIFE_TIME) return true;
+    const last = tripWarnings.get(entry.id);
+    if (last !== undefined && Game.time >= last && Game.time - last < CREEP_LIFE_TIME) return false;
+    for (const [id, tick] of tripWarnings) {
+        if (Game.time < tick || Game.time - tick >= CREEP_LIFE_TIME) tripWarnings.delete(id);
+    }
+    const maxMissions = Math.max(1, Math.floor(config.get("loot.spawnTripLogCacheMissions", 100)));
+    // Keep recent entries: evicting them could log the same mission twice per life.
+    if (tripWarnings.size < maxMissions) {
+        tripWarnings.set(entry.id, Game.time);
+        console.log(`[loot] ${entry.id}: ${entry.from} -> ${entry.room}: trip needs ${required} ticks ` +
+            `(life ${CREEP_LIFE_TIME}) - no new looters`);
+    }
+    return false;
+}
+
 // How many looters `motherRoom` should still spawn.
 function candidates(motherRoom) {
     const entries = Object.values(missions()).filter((m) => m.from === motherRoom.name && !checkHealth(m));
@@ -221,7 +277,7 @@ function candidates(motherRoom) {
         ? config.get("loot.maxHaulersLowBucket", 1) : config.get("loot.maxHaulers", 3);
     return entries.map((entry) => ({ entry, count: looters(entry).length, limit }))
         .filter(({ entry, count }) => count < limit &&
-            (!entry.drain || entry.drain.phase === "clear" || entry.drain.phase === "aborted"));
+            (!entry.drain || entry.drain.phase === "clear" || entry.drain.phase === "aborted") && freshTripFits(entry));
 }
 
 function lootersWanted(motherRoom) {
@@ -329,6 +385,8 @@ global.lootStatus = function (targetRoomName) {
 };
 
 module.exports = {
+    tripHops,
+    returnHops,
     lootResource,
     deliveryDestination,
     lootablePiles,
