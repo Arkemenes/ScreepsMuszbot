@@ -142,11 +142,11 @@ function take(creep, pile) {
         return;
     }
     if (pile.resourceType !== undefined) {
-        creep.pickup(pile);
+        if (creep.pickup(pile) === OK) towerDrain.noteLootTaken(creep);
         return;
     }
     const resource = looting.lootResource(pile);
-    if (resource) creep.withdraw(pile, resource);
+    if (resource && creep.withdraw(pile, resource) === OK) towerDrain.noteLootTaken(creep);
 }
 
 // Heap: the pile a looter is walking to (ROADMAP 0188). The decay-first

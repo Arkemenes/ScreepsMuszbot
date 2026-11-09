@@ -38,7 +38,9 @@ vale até ele atacar um creep nosso; a partir daí o drainer volta a ser exigido
 - Memória por oponente em `Memory.opponents[username] = { state, tick, room }`:
   - Sem registro: o saque passa por `probe`.
   - `passive`: o gate é dispensado e nenhum drainer é spawnado. Marcado quando
-    o `probe` chega ao alvo sem tomar dano. Não expira por tempo.
+    o `probe` chega ao alvo sem tomar dano, ou quando um looter pega recursos
+    sob torres ativas e sai da sala sem dano, se ainda não houver registro. Não
+    expira por tempo.
   - `aggressive`: o saque passa por `probe`. Marcado quando um looter ou drainer
     nosso perde hits em sala de dono desse oponente, com a queda medida entre
     ticks no heap e sem Invader ou Source Keeper armado na sala.
@@ -88,7 +90,8 @@ vale até ele atacar um creep nosso; a partir daí o drainer volta a ser exigido
 9. The smoke test asserts `0216: a passive owner skips the drainer and releases looters at once`.
 10. The smoke test asserts `0216: losing hits in a passive owner's room marks it aggressive and restores the gate`.
 11. The smoke test asserts `0216: arriving already damaged does not mark the owner aggressive`.
-12. In-game, em W7N48: `lootStatus` mostra a fase correta e, com a fase `clear`,
+12. The smoke test asserts `0216: a looter that takes loot under active towers and leaves unhurt marks the owner passive`.
+13. In-game, em W7N48: `lootStatus` mostra a fase correta e, com a fase `clear`,
     os looters saem sem cancelar por dano. `opponentStatus` mostra o resultado.
 
 ## Constitution check

@@ -6,6 +6,7 @@ const { isAlly } = require("../utils/hostiles");
 const remotes = require("./remotes");
 
 const damageSeen = new Map();
+const lootVisits = new Map(); // creep name -> { owner, room } after taking loot under active towers
 const activeCache = new Map();
 
 function opponents() { return Memory.opponents || (Memory.opponents = {}); }
@@ -75,7 +76,21 @@ function missionFor(creep) {
     return loot && loot.room === creep.memory.targetRoom ? loot : null;
 }
 
+// A looter that took loot under active towers and left unhurt is proof of a passive owner.
+function noteLootTaken(creep) {
+    const room = creep.room;
+    const owner = ownerOf(room);
+    if (!owner || isMine(room, room.name) || isAlly(owner) || state(owner) || !activeTowers(room).length) return;
+    if (lootVisits.size > 100) lootVisits.clear();
+    lootVisits.set(creep.name, { owner, room: room.name });
+}
+
 function trackDamage(creep) {
+    const visit = lootVisits.get(creep.name);
+    if (visit && visit.room !== creep.room.name) {
+        lootVisits.delete(creep.name);
+        if (creep.hits >= creep.hitsMax && !state(visit.owner)) setOpponent(visit.owner, "passive", visit.room);
+    }
     const owner = ownerOf(creep.room);
     const previous = damageSeen.get(creep.name);
     let damaged = false;
@@ -139,7 +154,7 @@ function transition(loot, phase) {
     loot.drain.since = Game.time;
 }
 
-module.exports = { activeTowers, required, begin, missionFor, trackDamage, spawnRoom, bodyCost, status, abort, transition, state, setOpponent, markAggressive };
+module.exports = { activeTowers, required, begin, missionFor, trackDamage, noteLootTaken, spawnRoom, bodyCost, status, abort, transition, state, setOpponent, markAggressive };
 
 global.opponentStatus = function (name) {
     const all = opponents();

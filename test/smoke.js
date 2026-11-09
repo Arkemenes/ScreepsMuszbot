@@ -19702,6 +19702,21 @@ require("./simulationLabCases")(PROJECT, assert);
         assert(stable && stable.name === "DrainHome" && critical === null,
             "0216: a spawn room in critical economy is not chosen");
     }
+    {
+        const t = tower("rVisit", 500, true); const f = fresh("DrainVisit", { towers: [t] }); withTowers(f.room, [t]);
+        const leaves = (name, hits) => {
+            const c = Object.assign({}, f.creep, { name, memory: { role: "looter" }, hits });
+            drain.noteLootTaken(c);
+            const before = Memory.opponents.Rival0216;
+            c.room = Game.rooms.DrainHome;
+            drain.trackDamage(c);
+            return { before, after: Memory.opponents.Rival0216 };
+        };
+        const hurt = leaves("VisitHurt", 900);
+        const safe = leaves("VisitSafe", 1000);
+        assert(!hurt.after && !safe.before && safe.after && safe.after.state === "passive" && safe.after.room === f.room.name,
+            "0216: a looter that takes loot under active towers and leaves unhurt marks the owner passive");
+    }
     Memory.lootTargets = oldLoot; Memory.opponents = oldOpponents; Memory.rooms = oldRooms;
     Game.rooms = oldGameRooms; Game.creeps = oldCreeps; Memory.settings.drain = originalDrain;
     Memory.settings.loot = savedLoot;
