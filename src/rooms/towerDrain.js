@@ -8,6 +8,8 @@ const remotes = require("./remotes");
 const damageSeen = new Map();
 const lootVisits = new Map(); // creep name -> { owner, room } after taking loot under active towers
 const activeCache = new Map();
+const transitPlans = new Map();
+let opponentKeyCache;
 
 function opponents() { return Memory.opponents || (Memory.opponents = {}); }
 function state(name) { return name && opponents()[name] ? opponents()[name].state : null; }
@@ -15,6 +17,7 @@ function state(name) { return name && opponents()[name] ? opponents()[name].stat
 function setOpponent(name, value, room) {
     if (!name) return null;
     const all = opponents();
+    opponentKeyCache = null;
     if (value == null) { delete all[name]; return null; }
     if (value !== "passive" && value !== "aggressive") return null;
     return (all[name] = { state: value, tick: Game.time, room: room || null });
@@ -23,6 +26,7 @@ function setOpponent(name, value, room) {
 function markAggressive(name, room) {
     setOpponent(name, "aggressive", room);
     for (const loot of Object.values(Memory.lootTargets || {})) {
+        if (loot.drain && loot.drain.drainedRooms) delete loot.drain.drainedRooms[room];
         const owner = Memory.rooms[loot.room] && Memory.rooms[loot.room].owner;
         if (owner === name && loot.drain && loot.drain.phase === "clear") delete loot.drain;
     }
@@ -30,8 +34,52 @@ function markAggressive(name, room) {
 
 function ownerOf(room) {
     const controller = room && room.controller;
-    return controller && controller.owner && controller.owner.username ||
+    const owner = controller && controller.owner && controller.owner.username ||
         Memory.rooms[room && room.name] && Memory.rooms[room.name].owner || null;
+    return owner && typeof owner === "object" ? owner.username : owner;
+}
+
+function opponentKey() {
+    const all = opponents();
+    if (!opponentKeyCache || opponentKeyCache.tick !== Game.time || opponentKeyCache.source !== all) {
+        opponentKeyCache = { tick: Game.time, source: all,
+            key: JSON.stringify(Object.keys(all).sort().map((name) => [name, all[name] && all[name].state])) };
+    }
+    return opponentKeyCache.key;
+}
+
+function transitKey(drainedRooms) {
+    const ttl = config.get("drain.transitDrainedTicks", 1500);
+    return opponentKey() + "|" + JSON.stringify(Object.entries(drainedRooms || {}).map(([room, tick]) =>
+        [room, Game.time >= tick && Game.time - tick < ttl]));
+}
+
+function trustedRoom(roomName, drainedRooms) {
+    const room = Game.rooms[roomName];
+    const mem = Memory.rooms[roomName] || {};
+    const level = room && room.controller ? room.controller.level : mem.controllerLevel;
+    if (Number.isFinite(level) && level < 3) return true;
+    if (state(ownerOf(room || { name: roomName })) === "passive") return true;
+    const tick = drainedRooms && drainedRooms[roomName];
+    return Number.isFinite(tick) && Game.time >= tick &&
+        Game.time - tick < config.get("drain.transitDrainedTicks", 1500);
+}
+
+// Only the queue planner ignores owners; moving creeps must prove each transit room safe.
+function transitRooms(loot, mother) {
+    const routing = require("../utils/routing");
+    const route = routing.findRoute(typeof mother === "string" ? mother : mother.name, loot.room,
+        { trustPassiveOwners: true, probeTransit: true });
+    if (!Array.isArray(route)) return [];
+    return route.map((step) => step.room).filter((name) => {
+        if (name === loot.room) return false;
+        const room = Game.rooms[name];
+        const owner = ownerOf(room || { name });
+        if (!owner || isMine(room, name) || isAlly(owner) || trustedRoom(name, loot.drain && loot.drain.drainedRooms)) return false;
+        if (room) return activeTowers(room).length > 0;
+        const mem = Memory.rooms[name] || {};
+        return mem.controllerLevel >= 3 && mem.numberOfTowers > 0;
+    });
 }
 
 function isMine(room, roomName) {
@@ -56,7 +104,7 @@ function activeTowers(room) {
     return towers;
 }
 
-function required(loot) {
+function targetRequired(loot) {
     if (!loot || loot.noDrain || !config.get("drain.enabled", true)) return false;
     const room = Game.rooms[loot.room];
     const owner = ownerOf(room || { name: loot.room });
@@ -64,6 +112,69 @@ function required(loot) {
     if (room) return activeTowers(room).length > 0;
     const mem = Memory.rooms[loot.room] || {};
     return !!(mem.owner === owner && mem.controllerLevel >= 3 && mem.numberOfTowers > 0);
+}
+
+function prepareTransit(loot) {
+    if (!loot || loot.noDrain || !config.get("drain.enabled", true)) return;
+    const key = transitKey(loot.drain && loot.drain.drainedRooms);
+    const memo = transitPlans.get(loot.id);
+    if (memo && memo.loot === loot && memo.from === loot.from && memo.key === key) return;
+    const rooms = transitRooms(loot, loot.from);
+    if (rooms.length || loot.drain) {
+        const d = begin(loot);
+        d.rooms = rooms;
+        const next = rooms[0] || loot.room;
+        if (d.room && d.room !== next) resetRoom(loot, next);
+        else d.room = next;
+        // A clear target does not prevent a later transit incident from being resolved.
+        if (rooms.length && d.phase === "clear") resetRoom(loot, next);
+    }
+    const cap = Math.max(1, config.get("drain.transitCacheMissions", 100));
+    if (transitPlans.size >= cap) {
+        for (const [id, entry] of transitPlans) {
+            if (!Memory.lootTargets || Memory.lootTargets[id] !== entry.loot) transitPlans.delete(id);
+        }
+        if (transitPlans.size >= cap) transitPlans.delete(transitPlans.keys().next().value);
+    }
+    transitPlans.set(loot.id, { loot, from: loot.from, key });
+}
+
+function required(loot) {
+    prepareTransit(loot);
+    return targetRequired(loot) || !!(loot && !loot.noDrain && config.get("drain.enabled", true) &&
+        loot.drain && loot.drain.rooms && loot.drain.rooms.length);
+}
+
+function blocksLooters(loot) {
+    if (!targetRequired(loot)) return false;
+    const d = loot.drain;
+    return !d || d.phase !== "clear";
+}
+
+function resetRoom(loot, roomName) {
+    const d = loot.drain;
+    d.room = roomName;
+    for (const field of ["edgeTicks", "centerTicks", "energyBaseline", "towerEnergy", "drained"]) delete d[field];
+    transition(loot, "probe");
+}
+
+function advanceTransit(loot, drained) {
+    const d = loot.drain;
+    if (drained) {
+        const cleared = d.drainedRooms || (d.drainedRooms = {});
+        for (const name of Object.keys(cleared)) {
+            if (Game.time - cleared[name] >= config.get("drain.transitDrainedTicks", 1500)) delete cleared[name];
+        }
+        cleared[d.room] = Game.time;
+    }
+    d.rooms.shift();
+    resetRoom(loot, d.rooms[0] || loot.room);
+    if (!d.rooms.length && !targetRequired(loot)) transition(loot, "clear");
+    transitPlans.delete(loot.id);
+}
+
+function travelOptions(loot) {
+    return { trustPassiveOwners: true, drainedRooms: loot && loot.drain && loot.drain.drainedRooms };
 }
 
 function begin(loot) {
@@ -137,9 +248,12 @@ function bodyCost() {
 }
 
 function status(loot) {
-    if (!loot || !loot.drain) return { phase: required(loot) ? "pending" : "clear", tick: null, towerEnergy: [] };
-    const room = Game.rooms[loot.room];
+    const needed = required(loot);
+    if (!loot || !loot.drain) return { phase: needed ? "pending" : "clear", tick: null, towerEnergy: [], rooms: [], currentRoom: loot && loot.room };
+    const currentRoom = loot.drain.room || loot.room;
+    const room = Game.rooms[currentRoom];
     return { phase: loot.drain.phase, tick: loot.drain.since,
+        rooms: (loot.drain.rooms || []).slice(), currentRoom,
         towerEnergy: room ? activeTowers(room).map((tower) => tower.store.energy) : loot.drain.towerEnergy || [] };
 }
 
@@ -154,7 +268,9 @@ function transition(loot, phase) {
     loot.drain.since = Game.time;
 }
 
-module.exports = { activeTowers, required, begin, missionFor, trackDamage, noteLootTaken, spawnRoom, bodyCost, status, abort, transition, state, setOpponent, markAggressive };
+module.exports = { activeTowers, required, blocksLooters, prepareTransit, transitRooms, advanceTransit,
+    travelOptions, trustedRoom, transitKey, begin, missionFor, trackDamage, noteLootTaken,
+    spawnRoom, bodyCost, status, abort, transition, state, setOpponent, markAggressive };
 
 global.opponentStatus = function (name) {
     const all = opponents();

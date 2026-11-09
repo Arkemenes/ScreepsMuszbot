@@ -9,8 +9,7 @@ const names = require("../utils/names");
 const towerDrain = require("../rooms/towerDrain");
 const looting = require("../rooms/looting");
 
-const TRAVEL = { range: 20, blockHostiles: false };
-const seenHits = new Map();
+const TRAVEL = { range: 20, blockHostiles: false, trustPassiveOwners: true };
 const safeTiles = new Map();
 
 function body() {
@@ -84,7 +83,7 @@ function holdPosition(creep, loot, towers) {
 
 function retire(creep) {
     if (creep.room.name !== creep.memory.home) {
-        routing.travelToRoom(creep, creep.memory.home, TRAVEL);
+        travel(creep, creep.memory.home, towerDrain.missionFor(creep));
         return;
     }
     const spawn = creep.pos.findClosestByRange(FIND_MY_SPAWNS);
@@ -104,11 +103,15 @@ function pendingMission(room) {
     });
 }
 
+function travel(creep, room, loot) {
+    return routing.travelToRoom(creep, room, Object.assign({}, TRAVEL, towerDrain.travelOptions(loot)));
+}
+
 function runOutside(creep, loot) {
     const ready = creep.hits >= creep.hitsMax * config.get("drain.returnRatio", 0.95);
     if (ready) delete creep.memory.retreating;
     if (!creep.memory.retreating) creep.memory.fromRoom = creep.room.name;
-    if (ready) routing.travelToRoom(creep, loot.room, TRAVEL);
+    if (ready) travel(creep, loot.drain.room || loot.room, loot);
     else routing.nudgeAwayFromBorder(creep); // heal here, never resting on an exit tile
 }
 
@@ -121,6 +124,21 @@ function runProbe(creep, loot, damaged, nudged) {
         return;
     }
     if (nudged) return;
+    if (d.room && d.room !== loot.room) {
+        const center = new RoomPosition(25, 25, d.room);
+        if (creep.pos.getRangeTo(center) > config.get("drain.probeArrivalRange", 3)) {
+            d.centerTicks = 0;
+            creep.moveTo(center, { range: config.get("drain.probeArrivalRange", 3), reusePath: 5 });
+            return;
+        }
+        d.centerTicks = (d.centerTicks || 0) + 1;
+        if (d.centerTicks >= config.get("drain.probeTransitTicks", 30)) {
+            const owner = ownerName(creep.room);
+            if (owner) towerDrain.setOpponent(owner, "passive", creep.room.name);
+            towerDrain.advanceTransit(loot, false);
+        }
+        return;
+    }
     d.edgeTicks = d.edgeTicks || 0;
     if (d.edgeTicks < config.get("drain.probeTicks", 10)) {
         d.edgeTicks++;
@@ -142,9 +160,10 @@ const role = {
     run(creep) {
         combat.silenceAttackAlerts(creep);
         if (creep.hits < creep.hitsMax) creep.heal(creep);
-        towerDrain.trackDamage(creep);
+        const damaged = towerDrain.trackDamage(creep);
         const loot = towerDrain.missionFor(creep);
         if (!loot) { retire(creep); return; }
+        towerDrain.prepareTransit(loot);
         const d = towerDrain.begin(loot);
         // counted here, not in spawnData: a queued request may never be executed
         if (!creep.memory.counted) { d.spawned = (d.spawned || 0) + 1; creep.memory.counted = true; }
@@ -153,13 +172,18 @@ const role = {
             towerDrain.abort(loot, "maximum mission ticks exceeded");
             return;
         }
-        if (creep.room.name !== loot.room) { runOutside(creep, loot); return; }
+        const currentRoom = d.room || loot.room;
+        if (creep.room.name !== currentRoom) { runOutside(creep, loot); return; }
 
         const room = creep.room;
         const towers = towerDrain.activeTowers(room);
         d.towerEnergy = towers.map((tower) => tower.store.energy);
-        if (!towers.length) { towerDrain.transition(loot, "clear"); d.drained = true; return; }
-        if (targetCovered(room, loot)) { towerDrain.abort(loot, "loot target covered by hostile rampart"); return; }
+        if (!towers.length) {
+            if (currentRoom !== loot.room) towerDrain.advanceTransit(loot, true);
+            else { towerDrain.transition(loot, "clear"); d.drained = true; }
+            return;
+        }
+        if (currentRoom === loot.room && targetCovered(room, loot)) { towerDrain.abort(loot, "loot target covered by hostile rampart"); return; }
         if (activeSafeMode(room)) { towerDrain.abort(loot, "controller safe mode active"); return; }
         if (armedHostile(room)) { towerDrain.abort(loot, "armed hostile creep present"); return; }
         // the lowest level seen, so a refill of towers already drained is caught too
@@ -170,16 +194,11 @@ const role = {
         }
         d.energyBaseline = Number.isFinite(d.energyBaseline) ? Math.min(d.energyBaseline, sum) : sum;
 
-        if (seenHits.size > 20) seenHits.clear();
-        const previous = seenHits.get(creep.name);
-        const damaged = previous !== undefined && creep.hits < previous;
-        seenHits.set(creep.name, creep.hits);
-
         if (d.phase === "drain" && creep.hits < creep.hitsMax * config.get("drain.retreatRatio", 0.5)) {
             creep.memory.retreating = true;
         }
         if (creep.memory.retreating) {
-            routing.travelToRoom(creep, creep.memory.fromRoom || creep.memory.home, TRAVEL);
+            travel(creep, creep.memory.fromRoom || creep.memory.home, loot);
             return;
         }
         // the engine bounces a creep resting on an exit tile back to the other room

@@ -44,7 +44,8 @@ function deliveryDestination(creep, resource) {
 }
 
 function travel(creep, roomName) {
-    routing.travelToRoom(creep, roomName, { range: 20, reusePath: 20, blockHostiles: false });
+    routing.travelToRoom(creep, roomName, Object.assign({ range: 20, reusePath: 20, blockHostiles: false },
+        towerDrain.travelOptions(towerDrain.missionFor(creep))));
 }
 
 function cargoResource(creep) {
@@ -62,7 +63,8 @@ function tripTooLongNow(creep) {
     const target = creep.memory.targetRoom;
     const home = creep.memory.home;
     if (!target || !home) return false;
-    const hops = looting.tripHops(creep.room.name, target) + looting.returnHops(target, home);
+    const loot = towerDrain.missionFor(creep);
+    const hops = looting.tripHops(creep.room.name, target, loot) + looting.returnHops(target, home, loot);
     return ttl < hops * config.get("loot.ticksPerHop", 50) + config.get("loot.returnMargin", 50);
 }
 
@@ -71,7 +73,7 @@ function mustHeadHomeNow(creep) {
     const ttl = creep.ticksToLive;
     if (!ttl) return false;
     const dest = deliveryDestination(creep, cargoResource(creep) || RESOURCE_ENERGY);
-    const hops = looting.tripHops(creep.room.name, dest ? dest.pos.roomName : creep.memory.home);
+    const hops = looting.tripHops(creep.room.name, dest ? dest.pos.roomName : creep.memory.home, towerDrain.missionFor(creep));
     return ttl < hops * config.get("loot.ticksPerHop", 50) + config.get("loot.returnMargin", 50);
 }
 
@@ -84,9 +86,11 @@ function headroom(creep) {
     const elapsed = memo && Game.time >= memo.tick ? Game.time - memo.tick : Infinity;
     const ttl = creep.ticksToLive;
     const cargo = cargoResource(creep);
+    const loot = towerDrain.missionFor(creep);
+    const policyKey = towerDrain.transitKey(loot && loot.drain && loot.drain.drainedRooms);
     const ttlUnchangedApartFromAge = !Number.isFinite(ttl) || !Number.isFinite(memo && memo.ttl) ||
         ttl === memo.ttl - elapsed;
-    if (memo && memo.cargo === cargo && elapsed < every && ttlUnchangedApartFromAge) {
+    if (memo && memo.cargo === cargo && memo.policyKey === policyKey && elapsed < every && ttlUnchangedApartFromAge) {
         return {
             mustHeadHome: memo.mustHeadHome,
             tripTooLong: creep.store.getUsedCapacity() > 0 ? false : memo.tripTooLong,
@@ -96,7 +100,7 @@ function headroom(creep) {
         mustHeadHome: mustHeadHomeNow(creep),
         tripTooLong: tripTooLongNow(creep),
     };
-    headroomChecks.set(creep.name, { tick: Game.time, ttl, cargo, room: creep.room.name, ...result });
+    headroomChecks.set(creep.name, { tick: Game.time, ttl, cargo, policyKey, room: creep.room.name, ...result });
     if (headroomChecks.size > 100) {
         for (const [name, entry] of headroomChecks) {
             if (!Game.creeps[name] || Game.time - entry.tick > 50) headroomChecks.delete(name);

@@ -24,6 +24,8 @@ const checkedRouteEntries = new WeakSet();
 const planningAttempts = new Map();
 const planningReasons = new WeakMap();
 const graphRoutes = new Map();
+const passiveTravelPolicies = new Map(); // stable creep id -> policy last used for native movement
+let passiveCleanupTick = -1;
 let planningTick = -1;
 let planningCleanupTick = -1;
 
@@ -42,7 +44,7 @@ function planningGate(creep, toRoomName, opts) {
     }
     const key = JSON.stringify([creep.room.name, toRoomName, creep.memory._routeAvoid || [],
         !!opts.blockHostiles, !!opts.allowSourceKeepers, transitSafety.restrictionKey(),
-        opts.allowSourceKeepers ? keeperTransit.policyKey() : "off"]);
+        opts.allowSourceKeepers ? keeperTransit.policyKey() : "off", passivePolicyKey(opts)]);
     const attempt = planningAttempts.get(planningId(creep));
     const cpu = Game.cpu;
     if (cpu && cpu.bucket < config.get("routing.realRouteMinBucket", 1000)) return { key, reason: "bucket" };
@@ -283,11 +285,21 @@ function nudgeAwayFromBorder(creep) {
 // own interior obstacles are the separate, narrower problem ROADMAP 0061's
 // terrain-slack handles.
 function isDangerousRoom(roomName, opts) {
-    if (remotes.isForeignOwned(roomName)) return true;
+    if (remotes.isForeignOwned(roomName) && !(opts && opts.trustPassiveOwners &&
+        (opts.probeTransit || require("../rooms/towerDrain").trustedRoom(roomName, opts.drainedRooms)))) return true;
     if (opts && opts.allowSourceKeepers && keeperTransit.isKeeperRoom(roomName)) {
         return !keeperTransit.canTransit(roomName);
     }
     return remotes.hasHostiles(roomName);
+}
+
+function passivePolicyKey(opts) {
+    return opts && opts.trustPassiveOwners
+        ? "trusted:" + !!opts.probeTransit + ":" + require("../rooms/towerDrain").transitKey(opts.drainedRooms) : "off";
+}
+
+function blockedPassiveTransit(roomName, opts) {
+    return opts && opts.trustPassiveOwners && !opts.probeTransit && isDangerousRoom(roomName, opts);
 }
 
 // ROADMAP 0077/0083 - multi-room routing needs a narrower structure policy
@@ -589,6 +601,7 @@ function selectGraphRoute(fromRoomName, toRoomName, opts) {
             if (opts.allowRoom && !opts.allowRoom(roomName)) return Infinity;
             if (roomName === toRoomName) return 1;
             const dangerous = isDangerousRoom(roomName, opts);
+            if (blockedPassiveTransit(roomName, opts)) return Infinity;
             if (dangerous && opts.blockHostiles) return Infinity;
             let cost = 1;
             if (dangerous) cost += hostilePenalty;
@@ -599,7 +612,7 @@ function selectGraphRoute(fromRoomName, toRoomName, opts) {
     const ttl = config.get("routing.graphRouteCacheTicks", 50);
     const cacheKey = opts.allowUnplannedHop === true && !opts.allowRoom && ttl > 0
         ? JSON.stringify([fromRoomName, toRoomName, avoid, !!opts.blockHostiles,
-            !!opts.allowSourceKeepers, hostilePenalty, nonHighwayPenalty,
+            !!opts.allowSourceKeepers, hostilePenalty, nonHighwayPenalty, passivePolicyKey(opts),
             transitSafety.restrictionKey(), opts.allowSourceKeepers ? keeperTransit.policyKey() : "off",
             allies(), remotes.myUsername(), !!opts.incrementalRoute])
         : null;
@@ -630,7 +643,7 @@ function selectGraphRoute(fromRoomName, toRoomName, opts) {
         const cap = Math.max(1, config.get("routing.graphRouteCacheEntries", 128));
         while (graphRoutes.size >= cap) graphRoutes.delete(graphRoutes.keys().next().value);
         graphRoutes.set(cacheKey, { tick: Game.time, costs: tracked,
-            states: opts.allowSourceKeepers ? null : Array.from(tracked.keys(), (roomName) => [roomName, graphRoomState(roomName)]),
+            states: opts.allowSourceKeepers || opts.trustPassiveOwners ? null : Array.from(tracked.keys(), (roomName) => [roomName, graphRoomState(roomName)]),
             route: route.map((step) => Object.assign({}, step)) });
     }
     return route === ERR_NO_PATH ? null : route;
@@ -654,12 +667,14 @@ function incrementalRoute(creep, toRoomName, routeOpts) {
     }
     const id = planningId(creep);
     const key = [creep.room.name, toRoomName, routeOpts.avoid.join(","), !!routeOpts.blockHostiles,
-        !!routeOpts.allowSourceKeepers, creep.memory._routeTransitKey, creep.memory._routeKeeperKey].join("|");
+        !!routeOpts.allowSourceKeepers, creep.memory._routeTransitKey, creep.memory._routeKeeperKey,
+        passivePolicyKey(routeOpts)].join("|");
     const memo = incrementalHops.get(id);
     if (memo && memo.key === key && Game.time >= memo.tick && Game.time - memo.tick < ttl &&
         [memo.route[0].room, toRoomName].every((roomName) => !isKnownDeadEnd(roomName) &&
             !transitSafety.isBlockedRoom(roomName) &&
-            !(routeOpts.blockHostiles && isDangerousRoom(roomName, routeOpts)))) {
+            !(routeOpts.blockHostiles && isDangerousRoom(roomName, routeOpts)) &&
+            (roomName === toRoomName || !blockedPassiveTransit(roomName, routeOpts)))) {
         return memo.route.map((step) => Object.assign({}, step));
     }
     const route = findRoute(creep.room.name, toRoomName, routeOpts);
@@ -699,7 +714,7 @@ function routeCostCallback(route, currentRoomName, toRoomName, opts) {
             if (!exits) continue;
             for (const neighbor of Object.values(exits)) {
                 if (avoid.indexOf(neighbor) !== -1) continue;
-                if (opts.blockHostiles && isDangerousRoom(neighbor, opts)) continue;
+                if (opts.blockHostiles && isDangerousRoom(neighbor, opts) || blockedPassiveTransit(neighbor, opts)) continue;
                 // ROADMAP 0075 - see findRoute()'s own allowRoom comment.
                 if (opts.allowRoom && !opts.allowRoom(neighbor)) continue;
                 if (isKnownDeadEnd(neighbor)) continue;
@@ -713,6 +728,7 @@ function routeCostCallback(route, currentRoomName, toRoomName, opts) {
     // matrix the engine handed in.
     return (roomName, matrix) => {
         if (roomName !== currentRoomName && transitSafety.isBlockedRoom(roomName)) return nativeBlockedRoomMatrix();
+        if (roomName !== currentRoomName && roomName !== toRoomName && blockedPassiveTransit(roomName, opts)) return nativeBlockedRoomMatrix();
         return allowed.has(roomName) ? travelMatrix(roomName, costs.roadCost, opts, matrix) : nativeBlockedRoomMatrix();
     };
 }
@@ -760,6 +776,7 @@ function avoidCostCallback(avoid, opts) {
         // creep with an empty path on its own border for good (live: W10N48)
         if (roomName === opts.currentRoomName) return travelMatrix(roomName, costs.roadCost, opts, matrix);
         if (transitSafety.isBlockedRoom(roomName)) return nativeBlockedRoomMatrix();
+        if (roomName !== opts.targetRoomName && blockedPassiveTransit(roomName, opts)) return nativeBlockedRoomMatrix();
         if (avoid.indexOf(roomName) !== -1) return nativeBlockedRoomMatrix();
         if (opts.blockHostiles && isDangerousRoom(roomName, opts)) return nativeBlockedRoomMatrix();
         // ROADMAP 0075 - see findRoute()'s own allowRoom comment.
@@ -844,6 +861,7 @@ function searchRealRoute(fromPos, toRoomName, opts) {
             roomCallback: (roomName) => {
                 // ROADMAP 0193: the search starts in this room - never block it
                 if (roomName === fromPos.roomName) return travelMatrix(roomName, costs.roadCost, opts) || undefined;
+                if (roomName !== toRoomName && blockedPassiveTransit(roomName, opts)) return false;
                 if (transitSafety.isBlockedRoom(roomName)) return false;
                 if (avoid.indexOf(roomName) !== -1) return false;
                 if (opts.blockHostiles && isDangerousRoom(roomName, opts)) return false;
@@ -1245,7 +1263,8 @@ function moveRetreat(creep, moveOpts) {
     }
     return creep.moveTo(new RoomPosition(25, 25, target), Object.assign({}, moveOpts, {
         costCallback: avoidCostCallback([], { currentRoomName: creep.room.name, body: creep.body,
-            allowSourceKeepers: moveOpts.allowSourceKeepers, blockHostiles: moveOpts.blockHostiles }),
+            allowSourceKeepers: moveOpts.allowSourceKeepers, blockHostiles: moveOpts.blockHostiles,
+            trustPassiveOwners: moveOpts.trustPassiveOwners, drainedRooms: moveOpts.drainedRooms, targetRoomName: target }),
     }));
 }
 
@@ -1292,9 +1311,21 @@ function moveToRoom(creep, toRoomName, opts) {
     }
     const keeperKey = opts.allowSourceKeepers ? keeperTransit.policyKey() : "off";
     const keeperChanged = opts.allowSourceKeepers !== undefined && creep.memory._routeKeeperKey !== keeperKey;
+    const passiveKey = passivePolicyKey(opts);
+    const passiveId = planningId(creep);
+    if (Game.time < passiveCleanupTick || Game.time - passiveCleanupTick >= 50) {
+        for (const [id, entry] of passiveTravelPolicies) {
+            if (Game.time < entry.tick || Game.time - entry.tick >= config.get("routing.realRouteCacheTicks", 1500)) passiveTravelPolicies.delete(id);
+        }
+        passiveCleanupTick = Game.time;
+    }
+    const previousPassive = passiveTravelPolicies.get(passiveId);
+    const passiveChanged = (opts.trustPassiveOwners || previousPassive) &&
+        (!previousPassive || previousPassive.key !== passiveKey);
     // Initial adoption must preserve a legitimate ongoing retreat when no ban affects it.
     if (creep.memory._routeTransitKey === undefined) delete creep.memory._move;
-    if (policyChanged || cachedUnsafe || keeperChanged) {
+    if (policyChanged || cachedUnsafe || keeperChanged || passiveChanged) {
+        if (passiveChanged) planningAttempts.delete(planningId(creep));
         if (cachedUnsafe) planningAttempts.delete(planningId(creep));
         for (const key of ["_move", "_realRoute", "_realRouteDest", "_realRouteFrom",
             "_routeStackDest", "_routeRetreatTo", "_routeProgressKey", "_routeProgressPos",
@@ -1302,6 +1333,8 @@ function moveToRoom(creep, toRoomName, opts) {
     }
     creep.memory._routeTransitKey = transitKey;
     if (opts.allowSourceKeepers !== undefined) creep.memory._routeKeeperKey = keeperKey;
+    if (opts.trustPassiveOwners) passiveTravelPolicies.set(passiveId, { tick: Game.time, key: passiveKey });
+    else passiveTravelPolicies.delete(passiveId);
     if (toRoomName !== creep.room.name && transitSafety.isBlockedRoom(toRoomName)) return ERR_NO_PATH;
     const cachedRoute = creep.memory._realRouteDest === toRoomName && creep.memory._realRoute;
     const restoreEntries = cachedRoute && (opts.nativeRoute || creep.memory._routeStackDest === toRoomName) && !realRouteEntries.has(cachedRoute) &&
@@ -1345,6 +1378,8 @@ function moveToRoom(creep, toRoomName, opts) {
             opts.reusePath === undefined ? 20 : opts.reusePath,
         allowSourceKeepers: opts.allowSourceKeepers,
         blockHostiles: opts.blockHostiles,
+        trustPassiveOwners: opts.trustPassiveOwners,
+        drainedRooms: opts.drainedRooms,
     };
     if (opts.incrementalRoute) {
         moveOpts.maxRooms = 2;
@@ -1547,7 +1582,7 @@ function moveToRoom(creep, toRoomName, opts) {
 
     // routeOpts keeps the callers' own carriedAmount (none for a plain role), so the callbacks'
     // costs are resolved for that load; the move options below use the creep's real load.
-    const routeOpts = Object.assign({}, opts, { avoid, body: creep.body, currentRoomName: creep.room.name,
+    const routeOpts = Object.assign({}, opts, { avoid, body: creep.body, currentRoomName: creep.room.name, targetRoomName: toRoomName,
         bodyCosts: creepTravelCosts(creep, opts.carriedAmount) });
     const costs = creepTravelCosts(creep, usedCapacity(creep)) || { roadCost: 1, plainCost: 1, swampCost: 5 };
 

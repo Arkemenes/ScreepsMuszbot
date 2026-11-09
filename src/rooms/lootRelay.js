@@ -10,6 +10,9 @@ const config = require("../utils/config");
 const roomCache = require("../utils/roomCache");
 const routing = require("../utils/routing");
 const cpuMeter = require("../utils/cpuMeter");
+const towerDrain = require("./towerDrain");
+const remotes = require("./remotes");
+const transitSafety = require("../utils/transitSafety");
 
 const plans = new Map(); // loot id -> plan
 const memberLists = new Map(); // loot id -> { tick, members, names }
@@ -54,7 +57,8 @@ function searchPath(loot, dest) {
             swampCost: 10,
             maxRooms: config.get("loot.relayMaxRooms", 16),
             maxOps: config.get("loot.relayMaxOps", 10000),
-            roomCallback: routing.avoidCostCallback([], { currentRoomName: dest.pos.roomName }),
+            roomCallback: routing.avoidCostCallback([], Object.assign({ currentRoomName: dest.pos.roomName,
+                targetRoomName: loot.room }, towerDrain.travelOptions(loot))),
         });
         if (!result || result.incomplete || !result.path || !result.path.length) return null;
         const path = result.path.slice().reverse();
@@ -130,6 +134,7 @@ function newPlan(loot, dest) {
         (byRoom.get(pos.roomName) || byRoom.set(pos.roomName, []).get(pos.roomName)).push(i);
     });
     return { destId: dest.id, tick: Game.time, used: Game.time, path, index, byRoom,
+        policyKey: towerDrain.transitKey(loot.drain && loot.drain.drainedRooms) + transitSafety.restrictionKey(), loot,
         members: null, bounds: null, assign: new Map() };
 }
 
@@ -155,6 +160,16 @@ function planFor(loot, members, memberNames) {
     const dest = destination(loot);
     if (!dest) return null;
     let plan = plans.get(loot.id);
+    const policyKey = towerDrain.transitKey(loot.drain && loot.drain.drainedRooms) + transitSafety.restrictionKey();
+    if (plan && (plan.policyKey !== policyKey || [...plan.byRoom.keys()].some((name) =>
+        name !== loot.room && name !== loot.from && (transitSafety.isBlockedRoom(name) ||
+            remotes.hasHostiles(name) || remotes.isForeignOwned(name) &&
+                !towerDrain.trustedRoom(name, loot.drain && loot.drain.drainedRooms))))) {
+        // Never keep an unsafe old path while waiting for the search budget.
+        plans.delete(loot.id);
+        retryAt.delete(loot.id);
+        plan = null;
+    }
     const repath = config.get("loot.relayRepathTicks", 1500);
     const stale = !plan || plan.destId !== dest.id || Game.time < plan.tick || Game.time - plan.tick >= repath;
     if (stale) {
@@ -221,7 +236,8 @@ function walk(creep, plan, target) {
     }
     const near = nearestIndex(plan, creep.pos);
     if (near !== undefined) return creep.moveTo(plan.path[near], { range: 0, reusePath: 10 });
-    return routing.travelToRoom(creep, plan.path[target].roomName, { range: 20, reusePath: 20, blockHostiles: false });
+    return routing.travelToRoom(creep, plan.path[target].roomName, Object.assign({ range: 20, reusePath: 20,
+        blockHostiles: false }, towerDrain.travelOptions(plan.loot)));
 }
 
 function describe(loot) {

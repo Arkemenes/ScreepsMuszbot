@@ -19,11 +19,15 @@ const NOT_WITHDRAWABLE = [STRUCTURE_NUKER, STRUCTURE_POWER_BANK, STRUCTURE_INVAD
 
 // ARK-346: use the route the bot walks, with the shortest map route as a floor
 // when no policy route exists. Lazy require: routing depends on remotes.
-function tripHops(fromRoom, toRoom) {
+function tripHops(fromRoom, toRoom, loot) {
     const shortest = remotes.roomDistance(fromRoom, toRoom);
     if (fromRoom === toRoom) return shortest;
     const routing = require("../utils/routing");
-    const route = routing.findRoute(fromRoom, toRoom, { allowUnplannedHop: true, incrementalRoute: true });
+    const towerDrain = require("./towerDrain");
+    const mission = loot || Object.values(Memory.lootTargets || {}).find((entry) =>
+        entry.room === fromRoom && entry.from === toRoom || entry.from === fromRoom && entry.room === toRoom);
+    const route = routing.findRoute(fromRoom, toRoom, Object.assign({ allowUnplannedHop: true, incrementalRoute: true },
+        towerDrain.travelOptions(mission)));
     return Array.isArray(route) ? Math.max(shortest, route.length) : shortest;
 }
 
@@ -51,23 +55,24 @@ function receivingStore(room, resource, required, creep) {
 
 // Prospective cargo is unknown: require some free storage/container capacity.
 // Actual delivery still checks the resource and the entire load live.
-const returnRooms = new Map(); // target room -> { tick, hops }, independent of mother
-function returnHops(targetRoom, home) {
+const returnRooms = new Map(); // target + transit policy -> { tick, hops }
+function returnHops(targetRoom, home, loot) {
     const ttl = config.get("loot.returnRoomCacheTicks", 50);
-    let memo = returnRooms.get(targetRoom);
+    const key = targetRoom + "|" + require("./towerDrain").transitKey(loot && loot.drain && loot.drain.drainedRooms);
+    let memo = returnRooms.get(key);
     if (!memo || Game.time < memo.tick || Game.time - memo.tick >= ttl) {
         let hops = Infinity;
         for (const name in Game.rooms) {
             const room = Game.rooms[name];
             if (!room.controller || !room.controller.my || !receivingStore(room, undefined, 1)) continue;
-            hops = Math.min(hops, tripHops(targetRoom, name));
+            hops = Math.min(hops, tripHops(targetRoom, name, loot));
         }
         memo = { tick: Game.time, hops };
         const maxRooms = Math.max(1, Math.floor(config.get("loot.returnRoomCacheRooms", 100)));
         if (returnRooms.size >= maxRooms) returnRooms.clear();
-        returnRooms.set(targetRoom, memo);
+        returnRooms.set(key, memo);
     }
-    return Number.isFinite(memo.hops) ? memo.hops : tripHops(targetRoom, home);
+    return Number.isFinite(memo.hops) ? memo.hops : tripHops(targetRoom, home, loot);
 }
 
 // Prefer the closest owned room that can receive the entire cargo, then storage
@@ -241,7 +246,7 @@ function checkHealth(loot, creep) {
 
 const tripWarnings = new Map(); // mission id -> last log tick; heap only
 function freshTripFits(entry) {
-    const hops = tripHops(entry.from, entry.room) + returnHops(entry.room, entry.from);
+    const hops = tripHops(entry.from, entry.room, entry) + returnHops(entry.room, entry.from, entry);
     // Reserve the initial room crossing: TTL falls before the hop count does.
     const required = (hops + 1) * config.get("loot.ticksPerHop", 50) + config.get("loot.returnMargin", 50);
     if (required <= CREEP_LIFE_TIME) return true;
@@ -277,7 +282,7 @@ function candidates(motherRoom) {
         ? config.get("loot.maxHaulersLowBucket", 1) : config.get("loot.maxHaulers", 3);
     return entries.map((entry) => ({ entry, count: looters(entry).length, limit }))
         .filter(({ entry, count }) => count < limit &&
-            (!entry.drain || entry.drain.phase === "clear" || entry.drain.phase === "aborted") && freshTripFits(entry));
+            !towerDrain.blocksLooters(entry) && freshTripFits(entry));
 }
 
 function lootersWanted(motherRoom) {
@@ -350,6 +355,7 @@ global.lootRoom = function (targetRoomName, motherRoomName, opts) {
     missions()[id] = { id, room: targetRoomName, from: mother };
     if (relayOff) missions()[id].relay = false;
     if (drainOff) missions()[id].noDrain = true;
+    require("./towerDrain").prepareTransit(missions()[id]);
     console.log(`[loot] ${id}: ${mother} will send up to ${config.get("loot.maxHaulers", 3)} looters to empty ${targetRoomName}`);
     return id;
 };
@@ -379,7 +385,8 @@ global.lootStatus = function (targetRoomName) {
         console.log(`[loot] ${loot.id}: ${loot.from} -> ${loot.room}: ${count} looter(s) out` +
             (relay ? `, relay ${relay.segments} segments over ${relay.length} tiles, handoffs ` +
                 (relay.handoffs.join(" ") || "-") : loot.relay === false ? ", relay off" : "") +
-            `, drain ${drain.phase} @ ${drain.tick || "-"}, tower energy ${drain.towerEnergy.join("/") || "-"}`);
+            `, drain ${drain.phase} @ ${drain.tick || "-"}, tower energy ${drain.towerEnergy.join("/") || "-"}` +
+            `, transit ${(drain.rooms || []).join(" -> ") || "-"}, current ${drain.currentRoom || loot.room}`);
         return { id: loot.id, room: loot.room, from: loot.from, looters: count, relay, drain };
     });
 };

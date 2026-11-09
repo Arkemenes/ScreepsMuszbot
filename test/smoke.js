@@ -19875,6 +19875,258 @@ require("./highwayResourceCases")(PROJECT, assert);
 // ROADMAP 0215: isolated official-engine laboratory contracts.
 require("./simulationLabCases")(PROJECT, assert);
 
+// ROADMAP 0218: passive-owner transit is opt-in, probed and revocable.
+{
+    const drain = require(path.join(PROJECT, "src/rooms/towerDrain"));
+    const drainer = require(path.join(PROJECT, "src/roles/towerDrainer"));
+    const routing = require(path.join(PROJECT, "src/utils/routing"));
+    const looting = require(path.join(PROJECT, "src/rooms/looting"));
+    const relay = require(path.join(PROJECT, "src/rooms/lootRelay"));
+    const remotes = require(path.join(PROJECT, "src/rooms/remotes"));
+    const census = require(path.join(PROJECT, "src/utils/census"));
+    const saved = { rooms: Memory.rooms, loot: Memory.lootTargets, opponents: Memory.opponents,
+        gameRooms: Game.rooms, creeps: Game.creeps, settings: Memory.settings, cpu: Game.cpu,
+        findRoute: Game.map.findRoute, distance: remotes.roomDistance, all: census.all, search: PathFinder.search,
+        sequence: Memory.lootSequence };
+    const home = "W41N42", transit = "W42N42", target = "W43N42";
+    const detour = ["W41N43", "W42N43", "W43N43", target];
+    let graphCalls = 0, transitCost = null, directRooms;
+    const fresh = () => {
+        Game.time += 10;
+        directRooms = [transit, target];
+        Memory.settings = Object.assign({}, saved.settings, {
+            drain: { enabled: true, probeTransitTicks: 3, transitDrainedTicks: 10, probeTicks: 0 },
+            loot: Object.assign({}, saved.settings.loot, { relay: false }),
+        });
+        Memory.rooms = { [home]: { my: true }, [transit]: { owner: "Transit218", controllerLevel: 4, numberOfTowers: 1 },
+            [target]: { owner: "Target218", controllerLevel: 4, lastVisit: Game.time } };
+        Memory.opponents = { Target218: { state: "passive" } };
+        const tower = { id: "tower218", structureType: STRUCTURE_TOWER, store: { energy: 500 },
+            pos: new RoomPosition(10, 10, transit), isActive: () => true };
+        const room = { name: transit, controller: { owner: { username: "Transit218" }, level: 4 },
+            find: (type) => type === FIND_STRUCTURES ? [tower] : [] };
+        tower.room = room;
+        const mother = { name: home, controller: { my: true, level: 8 }, energyCapacityAvailable: 5000,
+            energyAvailable: 5000, find: (type) => type === FIND_MY_SPAWNS ? [{ id: "spawn218" }] : [] };
+        Game.rooms = { [transit]: room, [home]: mother };
+        Game.cpu = Object.assign({}, saved.cpu, { bucket: 10000, limit: 100, tickLimit: 500, getUsed: () => 0 });
+        const loot = { id: "transit218", room: target, from: home, relay: false };
+        Memory.lootTargets = { [loot.id]: loot };
+        const creep = { id: "drainer218", name: "drainer218", memory: { role: "towerDrainer", lootId: loot.id,
+            targetRoom: target, home, fromRoom: home }, room, pos: new RoomPosition(2, 3, transit),
+            hits: 1000, hitsMax: 1000, fatigue: 0, body: [{ type: ATTACK, hits: 100 }, { type: HEAL, hits: 100 }],
+            notifyWhenAttacked() {}, heal() {}, move() { return OK; }, suicide() {},
+            moveTo(pos) { this.moved = pos; return OK; }, store: { getUsedCapacity: () => 0 } };
+        Game.creeps = { [creep.name]: creep };
+        census.all = () => [];
+        remotes.roomDistance = (a, b) => a === b ? 0 : 1;
+        Game.map.findRoute = (from, to, opts) => {
+            graphCalls++;
+            if (from === to) return [];
+            if (to !== target && to !== home) return [{ room: to, exit: LEFT }];
+            const callback = opts && opts.routeCallback || (() => 1);
+            transitCost = callback(transit);
+            const short = directRooms.slice(0, -1).concat(to);
+            const long = detour.slice(0, -1).concat(to);
+            const cost = (rooms) => rooms.reduce((sum, name) => sum + callback(name), 0);
+            const rooms = cost(short) < cost(long) ? short : long;
+            return Number.isFinite(cost(rooms)) ? rooms.map((name) => ({ room: name, exit: LEFT })) : ERR_NO_PATH;
+        };
+        return { loot, tower, room, mother, creep };
+    };
+    const route = (loot, extra) => routing.findRoute(home, target, Object.assign({ allowUnplannedHop: true,
+        incrementalRoute: true }, drain.travelOptions(loot), extra));
+    try {
+        {
+            const f = fresh();
+            drain.setOpponent("Transit218", "passive", transit);
+            const trusted = route(f.loot), normalCost = transitCost;
+            assert(trusted[0].room === transit && normalCost === 1 + require(path.join(PROJECT, "src/utils/config")).get("routing.nonHighwayPenalty", 2),
+                "0218: a route with trustPassiveOwners crosses a passive owner's room at normal cost");
+            const ordinary = route(f.loot, { trustPassiveOwners: false });
+            assert(ordinary[0].room === detour[0] && transitCost === normalCost + require(path.join(PROJECT, "src/utils/config")).get("routing.hostilePenalty", 10),
+                "0218: without trustPassiveOwners the same room keeps its hostile penalty");
+            const calls = graphCalls;
+            route(f.loot);
+            assert(graphCalls === calls, "0218: identical opted-in graph routes reuse the heap cache");
+            drain.setOpponent("Transit218", "aggressive", transit);
+            assert(route(f.loot)[0].room === detour[0] && transitCost === Infinity,
+                "0218: an aggressive owner's room stays out of the route while its towers have energy");
+            Memory.rooms[transit].controllerLevel = 2; f.room.controller.level = 2;
+            Game.time += 51; // normal route preference refresh; no opponent changed
+            assert(route(f.loot)[0].room === transit, "0218: an RCL without tower control needs no passive classification");
+        }
+        {
+            const f = fresh();
+            f.mother.storage = { pos: new RoomPosition(25, 25, home), store: { getFreeCapacity: () => 1000 } };
+            delete Memory.lootTargets[f.loot.id];
+            const id = global.lootRoom(target, home, { relay: false });
+            const loot = Memory.lootTargets[id];
+            assert(loot && loot.drain.rooms.join() === transit && drain.status(loot).currentRoom === transit,
+                "0218: the normal lootRoom creation path prepares transit for any loot mission");
+        }
+        {
+            const f = fresh();
+            assert(drain.transitRooms(f.loot, f.mother).join() === transit && drain.required(f.loot) &&
+                f.loot.drain.rooms.join() === transit && f.loot.drain.room === transit,
+                "0218: an unknown owner with an active tower on the direct route is queued for the drainer");
+            const calls = graphCalls;
+            drain.required(f.loot); drain.required(f.loot);
+            assert(graphCalls === calls, "0218: an unchanged opponent policy does not recalculate the transit queue");
+            assert(looting.lootersWanted(f.mother) > 0 && f.loot.drain.phase === "probe" && route(f.loot)[0].room === detour[0],
+                "0218: the transit probe leaves looters on the safe detour without blocking their spawn gate");
+            const status = global.lootStatus()[0].drain;
+            assert(status.currentRoom === transit && status.rooms.join() === transit,
+                "0218: lootStatus reports the pending queue and current transit room");
+            drainer.run(f.creep);
+            assert(f.creep.moved.x === 25 && f.creep.moved.y === 25 && !drain.state("Transit218"),
+                "0218: a transit probe walks to the center before counting peaceful ticks");
+            f.creep.pos = new RoomPosition(25, 25, transit);
+            for (let i = 0; i < 2; i++) { Game.time++; drainer.run(f.creep); }
+            assert(!drain.state("Transit218"), "0218: fewer than probeTransitTicks cannot certify a passive owner");
+            Game.time++; drainer.run(f.creep);
+            assert(drain.state("Transit218") === "passive" && f.loot.drain.rooms.length === 0 &&
+                f.loot.drain.phase === "clear" && f.loot.drain.room === target && route(f.loot)[0].room === transit,
+                "0218: a transit room with no shots marks the owner passive and advances the queue");
+            assert(looting.tripHops(home, target) === 2, "0218: loot trip lifetime estimates use the newly released shortcut");
+        }
+        {
+            const f = fresh();
+            const second = "W42N41";
+            directRooms = [transit, second, target];
+            const makeRoom = (name, owner, energy) => {
+                const tower = { id: name + "Tower218", structureType: STRUCTURE_TOWER, store: { energy },
+                    pos: new RoomPosition(10, 10, name), isActive: () => true };
+                const room = { name, controller: { owner: { username: owner }, level: 4 },
+                    storage: { pos: new RoomPosition(25, 25, name) }, find: (type) => type === FIND_STRUCTURES ? [tower] : [] };
+                Memory.rooms[name] = { owner, controllerLevel: 4, numberOfTowers: 1 };
+                Game.rooms[name] = room;
+                return room;
+            };
+            const secondRoom = makeRoom(second, "Second218", 300);
+            const targetRoom = makeRoom(target, "Target218", 700);
+            drain.setOpponent("Target218", null);
+            drain.required(f.loot);
+            assert(f.loot.drain.rooms.join() === [transit, second].join() && looting.lootersWanted(f.mother) === 0,
+                "0218: multiple transit rooms are ordered before the target while its own drain gate remains closed");
+            const probe = (room) => {
+                f.creep.room = room; f.creep.pos = new RoomPosition(25, 25, room.name);
+                for (let i = 0; i < 3; i++) { Game.time++; drainer.run(f.creep); }
+            };
+            probe(f.room);
+            assert(f.loot.drain.room === second && f.loot.drain.centerTicks === undefined && f.loot.drain.energyBaseline === undefined,
+                "0218: advancing transit rooms resets probe and tower refill baselines independently");
+            probe(secondRoom);
+            assert(f.loot.drain.room === target && f.loot.drain.phase === "probe" && looting.lootersWanted(f.mother) === 0,
+                "0218: finishing the transit queue still probes a dangerous loot target");
+            f.creep.room = targetRoom; f.creep.pos = new RoomPosition(25, 25, target); Game.time++; drainer.run(f.creep);
+            assert(f.loot.drain.phase === "clear" && drain.state("Target218") === "passive" && looting.lootersWanted(f.mother) > 0,
+                "0218: the original target probe clears looters after transit preparation completes");
+        }
+        {
+            const f = fresh(); drain.required(f.loot);
+            f.creep.pos = new RoomPosition(25, 25, transit);
+            drainer.run(f.creep); Game.time++; f.creep.hits = 900; drainer.run(f.creep);
+            assert(f.loot.drain.phase === "drain" && drain.state("Transit218") === "aggressive" &&
+                route(f.loot)[0].room === detour[0], "0218: shots in a transit probe switch to draining without opening the shortcut");
+            Game.time++; f.tower.store.energy = 0; drainer.run(f.creep);
+            const cleared = Game.time;
+            assert(f.loot.drain.drainedRooms[transit] === cleared && f.loot.drain.phase === "clear" &&
+                drain.state("Transit218") === "aggressive" && route(f.loot)[0].room === transit,
+                "0218: a transit room that shoots is drained and opens the route for transitDrainedTicks");
+            Game.time = cleared + 9;
+            assert(route(f.loot)[0].room === transit, "0218: a drained room remains available immediately before expiry");
+            Game.time = cleared + 10;
+            assert(route(f.loot)[0].room === detour[0], "0218: a drained grant expires at the configured boundary even with cached routes");
+        }
+        {
+            const f = fresh(); drain.required(f.loot);
+            f.loot.drain.drainedRooms = { [transit]: Game.time };
+            drain.setOpponent("Transit218", "aggressive", transit);
+            const traveler = Object.assign({}, f.creep, { id: "traveler218", name: "traveler218", room: f.mother,
+                memory: { role: "looter", home, targetRoom: target, lootId: f.loot.id }, pos: new RoomPosition(25, 25, home),
+                moveTo(pos) { this.pathCleared = !this.memory._move; this.moved = pos; return OK; } });
+            routing.travelToRoom(traveler, target, drain.travelOptions(f.loot));
+            const short = traveler.moved.roomName === transit;
+            traveler.memory._move = { dest: { room: transit }, path: "stale" };
+            const hurt = Object.assign({}, f.creep, { name: "hurtLooter218", memory: { role: "looter" } });
+            drain.trackDamage(hurt); Game.time++; hurt.hits = 800; drain.trackDamage(hurt);
+            routing.travelToRoom(traveler, target, drain.travelOptions(f.loot));
+            assert(!f.loot.drain.drainedRooms[transit] && drain.state("Transit218") === "aggressive" &&
+                route(f.loot)[0].room === detour[0], "0218: damage in a transit room closes the route again");
+            assert(short && traveler.pathCleared && traveler.moved.roomName === detour[0],
+                "0218: damage invalidates both the incremental hop and the native reusePath immediately");
+        }
+        {
+            const f = fresh(); drain.required(f.loot);
+            f.loot.drain.drainedRooms = { [transit]: Game.time };
+            drain.setOpponent("Transit218", "aggressive", transit);
+            const other = { id: "other218", from: home, room: target };
+            f.mother.storage = { pos: new RoomPosition(25, 25, home), store: { getFreeCapacity: () => 1000 } };
+            assert(looting.tripHops(detour[0], target, f.loot) === 2 &&
+                looting.returnHops(target, home, f.loot) === 2 && looting.returnHops(target, home, other) === 4,
+                "0218: mid-trip lifetime estimates and return caches keep drained grants scoped to the mission");
+            const looter = require(path.join(PROJECT, "src/roles/looter"));
+            const traveler = Object.assign({}, f.creep, { name: "headroom218", ticksToLive: 350,
+                memory: { role: "looter", lootId: f.loot.id, targetRoom: target, home },
+                store: { getUsedCapacity: () => 0 } });
+            const before = looter.headroom(traveler);
+            drain.markAggressive("Transit218", transit);
+            const after = looter.headroom(traveler);
+            assert(!before.tripTooLong && after.tripTooLong,
+                "0218: revoking a shortcut invalidates the looter lifetime decision within its five-tick cache");
+        }
+        {
+            const f = fresh(); drain.setOpponent("Transit218", "passive", transit);
+            const matrix = routing.avoidCostCallback([], Object.assign({ currentRoomName: home, targetRoomName: target },
+                drain.travelOptions(f.loot)))(transit);
+            assert(matrix.get(10, 10) === 255 && matrix.get(20, 20) !== 255,
+                "0218: passive transit preserves structure obstacles instead of treating the room as empty terrain");
+            Memory.rooms[transit].enemies = 1;
+            assert(route(f.loot)[0].room === detour[0], "0218: trusting a passive owner does not suppress known hostile creeps");
+        }
+        {
+            const f = fresh();
+            Memory.settings.allies = ["Transit218"];
+            assert(drain.transitRooms(f.loot, f.mother).length === 0 && route(f.loot)[0].room === transit,
+                "0218: allied rooms are never queued for probing or draining");
+            drain.setOpponent("Transit218", "passive", transit);
+            Memory.settings.routing = Object.assign({}, saved.settings.routing, { avoidPlayers: ["Transit218"] });
+            assert(route(f.loot)[0].room === detour[0] && drain.transitRooms(f.loot, f.mother).length === 0,
+                "0218: passive and allied classifications cannot bypass explicit transit bans");
+            f.loot.noDrain = true;
+            assert(!drain.required(f.loot) && !f.loot.drain, "0218: drain opt-out does not initialize a transit probe mission");
+        }
+        {
+            const f = fresh();
+            Memory.settings.loot.relay = true; delete f.loot.relay;
+            f.mother.storage = { id: "relayStore218", pos: new RoomPosition(25, 25, home) };
+            drain.setOpponent("Transit218", "passive", transit);
+            let blocked = false;
+            PathFinder.search = (start, goal, opts) => {
+                const matrix = opts.roomCallback(transit);
+                blocked = matrix && matrix.get(20, 20) === 255;
+                return blocked ? { incomplete: true, path: [] } : { incomplete: false,
+                    path: Array.from({ length: 12 }, (_, i) => new RoomPosition(10 + i, 20,
+                        i < 4 ? home : i < 8 ? transit : target)) };
+            };
+            const members = [{ name: "relayA218", pos: new RoomPosition(15, 20, transit), room: f.room },
+                { name: "relayB218", pos: new RoomPosition(12, 20, home), room: f.mother }];
+            const first = relay.link(f.loot, members[0], members);
+            drain.setOpponent("Transit218", "aggressive", transit); Game.time++;
+            const revoked = relay.link(f.loot, members[0], members);
+            assert(first && !revoked && blocked, "0218: an unsafe relay path is discarded and its replacement search blocks aggressive transit");
+        }
+    } finally {
+        Memory.rooms = saved.rooms; Memory.lootTargets = saved.loot; Memory.opponents = saved.opponents;
+        Memory.settings = saved.settings; Game.rooms = saved.gameRooms; Game.creeps = saved.creeps; Game.cpu = saved.cpu;
+        Game.map.findRoute = saved.findRoute; remotes.roomDistance = saved.distance; census.all = saved.all;
+        PathFinder.search = saved.search;
+        if (saved.sequence === undefined) delete Memory.lootSequence;
+        else Memory.lootSequence = saved.sequence;
+    }
+}
+
 // ROADMAP 0216: tower drain gates and role transitions.
 {
     const drain = require(path.join(PROJECT, "src/rooms/towerDrain"));
