@@ -234,6 +234,17 @@ function looters(loot) {
 // Include the caller so its current health is checked directly as well.
 function checkHealth(loot, creep) {
     if (!loot || !missions()[loot.id]) return false;
+    if (loot.automatic) {
+        const room = Game.rooms[loot.room];
+        const controller = room && room.controller;
+        const mem = Memory.rooms[loot.room] || {};
+        const owner = controller ? controller.owner && controller.owner.username : mem.owner;
+        if (controller && controller.my || mem.my || isAlly(owner) ||
+            loot.autoOwner && owner !== loot.autoOwner || !config.get("autoLoot.enabled", true)) {
+            finish(loot, "automatic target no longer authorized");
+            return true;
+        }
+    }
     delete loot.pausedUntil; // old tower-based cooldowns no longer apply
     const ratio = config.get("loot.cancelHpRatio", 0.5);
     const damaged = (creep ? [creep] : []).concat(looters(loot)).find((c) =>
@@ -334,7 +345,7 @@ function refusalReason(targetRoomName, motherRoomName) {
 }
 
 // opts.relay === false keeps this mission on the 0184 round trip (ROADMAP 0187).
-global.lootRoom = function (targetRoomName, motherRoomName, opts) {
+function startMission(targetRoomName, motherRoomName, opts) {
     const mother = motherRoomName || nearestMother(targetRoomName);
     const reason = refusalReason(targetRoomName, mother);
     if (reason) {
@@ -358,7 +369,8 @@ global.lootRoom = function (targetRoomName, motherRoomName, opts) {
     require("./towerDrain").prepareTransit(missions()[id]);
     console.log(`[loot] ${id}: ${mother} will send up to ${config.get("loot.maxHaulers", 3)} looters to empty ${targetRoomName}`);
     return id;
-};
+}
+global.lootRoom = startMission;
 
 global.cancelLoot = function (targetRoomName, motherRoomName) {
     const entries = Object.values(missions()).filter((m) =>
@@ -392,6 +404,9 @@ global.lootStatus = function (targetRoomName) {
 };
 
 module.exports = {
+    startMission,
+    nearestMother,
+    freshTripFits,
     tripHops,
     returnHops,
     lootResource,

@@ -20127,6 +20127,278 @@ require("./simulationLabCases")(PROJECT, assert);
     }
 }
 
+// ROADMAP 0219: automatic loot evidence, economics and shared mission lifecycle.
+{
+    // Earlier market rehydration tests replace its module; use that same instance.
+    delete require.cache[require.resolve(path.join(PROJECT, "src/rooms/autoLoot"))];
+    let auto = require(path.join(PROJECT, "src/rooms/autoLoot"));
+    const looting = require(path.join(PROJECT, "src/rooms/looting"));
+    const routing = require(path.join(PROJECT, "src/utils/routing"));
+    const remotes = require(path.join(PROJECT, "src/rooms/remotes"));
+    const market = require(path.join(PROJECT, "src/utils/market"));
+    const population = require(path.join(PROJECT, "src/utils/population"));
+    const cpu = require(path.join(PROJECT, "src/utils/cpuTier"));
+    const drain = require(path.join(PROJECT, "src/rooms/towerDrain"));
+    const observer = require(path.join(PROJECT, "src/structures/observer"));
+    const observerUtil = require(path.join(PROJECT, "src/utils/observer"));
+    const saved = { rooms: Memory.rooms, settings: Memory.settings, auto: Memory.autoLoot,
+        loot: Memory.lootTargets, legacy: Memory.lootTarget, opponents: Memory.opponents,
+        sequence: Memory.lootSequence, stats: Memory.stats, gameRooms: Game.rooms, structures: Game.structures,
+        creeps: Game.creeps, time: Game.time, distance: remotes.roomDistance, route: routing.findRoute,
+        snapshot: market.snapshot, body: population.scaledBody, band: cpu.band, start: looting.startMission,
+        prepare: drain.prepareTransit, drainSpawn: drain.spawnRoom, observers: observerUtil.myObservers, linear: Game.map.getRoomLinearDistance,
+        observeRequests: Memory.observeRequests, layoutRequests: Memory.layoutRequests };
+    const home = "E80S80", target = "E81S80";
+    let clock = Game.time + 10000;
+    let hops, band, prices, priceTick, routeMissing, starts, preparations, finds, bodyUnits;
+    const fixtures = {};
+    const addRoom = (name, owner = "Idle219") => {
+        const data = fixtures[name] = { creeps: [], spawns: [], piles: [{ id: name + "Loot", resourceType: "Z", amount: 10000,
+            pos: new RoomPosition(20, 20, name) }] };
+        Memory.rooms[name] = { owner, lastVisit: Game.time, controllerLevel: 2 };
+        const room = Game.rooms[name] = { name, controller: { owner: { username: owner }, level: 2 },
+            find(type) {
+                finds[type] = (finds[type] || 0) + 1;
+                return type === FIND_HOSTILE_CREEPS ? data.creeps : type === FIND_STRUCTURES ? data.spawns :
+                    type === FIND_DROPPED_RESOURCES ? data.piles : [];
+            } };
+        return { room, data };
+    };
+    const fresh = () => {
+        Game.time = clock += 10000;
+        Memory.rooms = {}; Memory.lootTargets = {}; delete Memory.lootTarget; Memory.opponents = {};
+        Memory.settings = { allies: ["Ally219"], autoLoot: {}, drain: { enabled: false }, loot: { maxHops: 100 } };
+        Memory.autoLoot = { candidates: {} }; Memory.stats = {};
+        Game.rooms = {}; Game.creeps = {}; Game.structures = {};
+        Memory.observeRequests = {}; Memory.layoutRequests = {};
+        hops = 1; band = "normal"; priceTick = null; routeMissing = false; starts = 0; preparations = 0; finds = {}; bodyUnits = 10;
+        prices = { energy: { currentBuy: 1, currentSell: 2, fairPrice: 1.5 },
+            Z: { currentBuy: 10, currentSell: 12, fairPrice: 11 } };
+        Game.rooms[home] = { name: home, controller: { my: true }, energyCapacityAvailable: 1000,
+            storage: { id: "homeStore219", store: { getFreeCapacity: () => 1000000 } },
+            find: (type) => type === FIND_MY_SPAWNS ? [{ id: "homeSpawn219" }] : [] };
+        Memory.rooms[home] = { my: true, lastVisit: Game.time };
+        return addRoom(target);
+    };
+    const due = (name = target) => {
+        const roster = Memory.autoLoot.candidates;
+        roster[name] = [Game.time - 3660, Game.time - 60, Memory.rooms[name].owner];
+    };
+    const advance = (ticks = 60) => { Game.time += ticks; auto.tick(); };
+    const decision = (name = target) => auto.status(name)[0].decision;
+    const quiet = (fn) => { const log = console.log; console.log = () => {}; try { return fn(); } finally { console.log = log; } };
+    try {
+        remotes.roomDistance = () => hops;
+        routing.findRoute = (from, to, opts) => routeMissing ? ERR_NO_PATH :
+            Array.from({ length: hops }, () => ({ room: to, exit: FIND_EXIT_RIGHT }));
+        market.snapshot = () => ({ tick: priceTick === null ? Game.time : priceTick, resources: prices });
+        population.scaledBody = (room, unit) => Array.from({ length: bodyUnits }, () => unit).flat();
+        cpu.band = () => band;
+        looting.startMission = (...args) => { starts++; return saved.start(...args); };
+        drain.prepareTransit = (...args) => { preparations++; return saved.prepare(...args); };
+
+        let f = fresh();
+        Memory.rooms.E82S80 = { owner: "Ally219", lastVisit: Game.time };
+        Memory.rooms.E83S80 = { lastVisit: Game.time };
+        Memory.rooms.E84S80 = { owner: "NeverVisited219" };
+        auto.tick();
+        assert(Object.keys(Memory.autoLoot.candidates).join() === target && decision() === "waiting-idle",
+            "0219: discovery admits only already scouted foreign non-allied owned rooms");
+        const scans = finds[FIND_HOSTILE_CREEPS];
+        advance(59);
+        assert(finds[FIND_HOSTILE_CREEPS] === scans && Memory.autoLoot.candidates[target][1] === Game.time - 59,
+            "0219: no candidate is sampled again before 60 ticks");
+        f.data.creeps = [{ owner: { username: "Idle219" } }]; advance(1);
+        assert(Memory.autoLoot.candidates[target][0] === null && decision() === "active",
+            "0219: a creep belonging to the owner resets idle evidence");
+        f.data.creeps = [{ owner: { username: "Unrelated219" } }]; advance();
+        assert(Memory.autoLoot.candidates[target][0] === Game.time,
+            "0219: a visiting creep of another owner does not reset inactivity");
+        f.data.spawns = [{ structureType: STRUCTURE_SPAWN, owner: { username: "Idle219" }, spawning: { name: "new219" } }];
+        advance();
+        assert(Memory.autoLoot.candidates[target][0] === null && decision() === "active",
+            "0219: a spawn producing an owner creep resets idle evidence even without owner creeps");
+        f.data.spawns = []; advance(); const oldSince = Memory.autoLoot.candidates[target][0];
+        f.room.controller.owner.username = "NewOwner219"; Memory.rooms[target].owner = "NewOwner219"; advance();
+        assert(Memory.autoLoot.candidates[target][0] > oldSince && Memory.autoLoot.candidates[target][2] === "NewOwner219",
+            "0219: an ownership change cannot inherit another player's inactivity");
+
+        f = fresh(); quiet(() => {
+            auto.tick();
+            for (let n = 0; n < 60; n++) advance();
+        });
+        assert(!Object.keys(Memory.lootTargets).length && decision() === "waiting-idle",
+            "0219: exactly 3600 idle ticks do not authorize an automatic mission");
+        quiet(() => advance());
+        const mission = Object.values(Memory.lootTargets)[0];
+        assert(mission && mission.automatic && mission.autoOwner === "Idle219" && mission.from === home && starts === 1 && preparations > 0,
+            "0219: over 3600 sampled idle ticks starts through the normal mission and transit preparation path");
+        quiet(() => advance());
+        assert(starts === 1 && decision() === "mission-exists" && auto.status(target)[0].roi > 0,
+            "0219: an existing mission is not duplicated and its ROI remains visible");
+        quiet(() => global.autoLootStatus(target)); auto.publishStats();
+        assert(Memory.stats.autoLoot.active === 1 && Memory.stats.autoLoot.candidates === 1 &&
+            Memory.stats.autoLoot.last.decision === "mission-exists",
+            "0219: stats expose compact candidate, active mission and last decision diagnostics");
+        f.data.creeps = [{ owner: { username: "Idle219" } }]; quiet(() => advance());
+        assert(!Memory.lootTargets[mission.id] && Memory.autoLoot.candidates[target][0] === null,
+            "0219: resumed owner activity cancels only its automatic mission and resets evidence");
+
+        f = fresh(); due(); delete Game.rooms[target]; auto.tick();
+        assert(!starts && Memory.autoLoot.candidates[target][1] === Game.time - 60,
+            "0219: no vision never advances a sample or authorizes a mission");
+        Game.rooms[target] = f.room; quiet(() => advance(121));
+        assert(!starts && Memory.autoLoot.candidates[target][0] === Game.time,
+            "0219: a gap over maxSampleGap restarts idle evidence instead of assuming inactivity");
+        due(); delete require.cache[require.resolve(path.join(PROJECT, "src/rooms/autoLoot"))];
+        const reloaded = require(path.join(PROJECT, "src/rooms/autoLoot")); quiet(() => reloaded.tick());
+        auto = reloaded;
+        assert(starts === 1 && Object.values(Memory.lootTargets)[0].automatic,
+            "0219: a heap reset resumes valid persisted samples without losing the idle period");
+
+        f = fresh();
+        const near = auto.estimate(f.room, home);
+        assert(near.value === 100000 && near.byResource.Z.price === 10 && near.capacity === 500 && near.looters === 4 &&
+            near.energyCost === 4000 && near.cpuCost === 6 && near.roi === 91994,
+            "0219: ROI uses per-resource conservative bid, actual carry capacity, body energy and priced looter ticks");
+        hops = 5; Game.time += 100;
+        const far = auto.estimate(f.room, home);
+        assert(far.tripsPerLife < near.tripsPerLife && far.looters > near.looters && far.roi < near.roi,
+            "0219: longer round trips need more looter lives and reduce ROI for the same loot");
+        bodyUnits = 1;
+        const small = auto.estimate(f.room, home);
+        assert(small.capacity === 50 && small.looters > far.looters && small.energyCost >= small.looters * 100,
+            "0219: reduced body capacity increases the transport budget and still reserves the full spawn complement");
+        bodyUnits = 10; hops = 1; f.data.piles.push({ id: "unpriced219", resourceType: "unpriced", amount: 100000 }); Game.time++;
+        const unknown = auto.estimate(f.room, home);
+        assert(unknown.value === near.value && unknown.byResource.unpriced.value === 0 && unknown.looters > near.looters,
+            "0219: unpriced resources add no revenue but still consume transport capacity");
+        prices.energy = null;
+        assert(auto.estimate(f.room, home).reason === "no-energy-price",
+            "0219: missing energy cost price blocks the ROI decision");
+        prices.energy = { currentSell: 2 }; priceTick = Game.time - 3601;
+        assert(auto.estimate(f.room, home).reason === "no-prices",
+            "0219: stale market snapshots cannot authorize automatic looting");
+        priceTick = null; routeMissing = true;
+        assert(auto.estimate(f.room, home).reason === "no-route",
+            "0219: a missing policy route is rejected rather than valued at the shortest-distance fallback");
+        routeMissing = false; hops = 16; Game.time += 100;
+        assert(quiet(() => auto.estimate(f.room, home)).reason === "trip-too-long",
+            "0219: freshTripFits rejects a route no fresh looter can finish");
+
+        f = fresh();
+        f.data.piles = [{ id: "tinyEnergy219", resourceType: RESOURCE_ENERGY, amount: 29 }];
+        assert(auto.estimate(f.room, home).reason === "empty",
+            "0219: energy below the shared loot threshold contributes no recoverable value");
+        f.data.piles = [{ id: "protected219", resourceType: "Z", amount: 10000, pos: new RoomPosition(20, 20, target) }];
+        f.data.spawns = [{ structureType: STRUCTURE_RAMPART, my: false, pos: new RoomPosition(20, 20, target) }]; Game.time++;
+        assert(auto.estimate(f.room, home).reason === "empty",
+            "0219: hostile rampart protection is honored by the economic scan");
+        f = fresh(); Memory.settings.drain.enabled = true;
+        f.room.controller.level = 5; Memory.rooms[target].controllerLevel = 5;
+        f.data.spawns = [{ structureType: STRUCTURE_TOWER, store: { energy: 1000 }, isActive: () => true,
+            pos: new RoomPosition(20, 20, target) }];
+        drain.spawnRoom = () => null;
+        assert(auto.estimate(f.room, home).reason === "no-drainer",
+            "0219: a tower target is postponed when no room can spawn the required drainer");
+        drain.spawnRoom = () => Game.rooms[home];
+        const withDrain = auto.estimate(f.room, home);
+        Memory.settings.drain.enabled = false;
+        const withoutDrain = auto.estimate(f.room, home);
+        assert(withDrain.drainers === 8 && withDrain.energyCost > withoutDrain.energyCost &&
+            withDrain.cpuCost > withoutDrain.cpuCost && withDrain.roi < withoutDrain.roi,
+            "0219: tower drain bodies and CPU over the bounded drain window are included in ROI");
+        Memory.settings.drain.enabled = true; due(); quiet(() => auto.tick());
+        const drainedMission = Object.values(Memory.lootTargets)[0];
+        assert(drainedMission && looting.lootersWanted(Game.rooms[home]) === 0 && drainedMission.drain.phase === "probe",
+            "0219: an automatic tower mission preserves the normal 0216 probe gate before spawning looters");
+        drain.spawnRoom = saved.drainSpawn;
+
+        f = fresh(); Memory.settings.loot.maxHaulers = 0; due(); auto.tick();
+        assert(!starts && decision() === "no-looters",
+            "0219: a zero looter spawn limit cannot consume an automatic mission slot");
+        f = fresh(); Memory.rooms[home].defenseActive = true; due(); auto.tick();
+        assert(!starts && decision() === "mother-defense",
+            "0219: a mother whose defense blocks loot spawning is postponed");
+
+        f = fresh(); Memory.settings.autoLoot.cpuCostPerLooterTick = 100; due(); quiet(() => auto.tick());
+        assert(!starts && decision() === "nonpositive-roi" && auto.status(target)[0].roi < 0,
+            "0219: configured CPU cost can turn profitable loot negative and prevent mission creation");
+        f = fresh(); prices.Z.currentBuy = 0; due(); quiet(() => auto.tick());
+        assert(!starts && decision() === "nonpositive-roi",
+            "0219: valuable-looking loot without a sell bid cannot fund a mission");
+        for (const lowBand of ["critical", "low"]) {
+            fresh(); band = lowBand; due(); auto.tick();
+            assert(!starts && decision() === "cpu-band", "0219: no new automatic mission in CPU band " + lowBand);
+        }
+        f = fresh(); band = "full"; due(); quiet(() => auto.tick());
+        assert(starts === 1, "0219: full CPU band permits a profitable automatic mission");
+        f = fresh(); Memory.settings.autoLoot.enabled = false; due(); auto.tick();
+        assert(!starts && !auto.observe([{ room: { name: home }, observeRoom() { throw new Error("off switch observed"); } }]),
+            "0219: disabled autoLoot neither starts missions nor requests observer vision");
+
+        f = fresh(); addRoom("E82S80"); addRoom("E83S80");
+        due(); due("E82S80"); due("E83S80"); quiet(() => auto.tick());
+        assert(starts === 2 && Object.values(Memory.lootTargets).every((m) => m.automatic) && decision("E83S80") === "mission-cap",
+            "0219: default cap permits only two concurrent automatic missions across all candidates");
+        f = fresh(); Memory.lootTargets.manual = { id: "manual", room: target, from: home }; due(); auto.tick();
+        assert(!starts && Memory.lootTargets.manual && !Memory.lootTargets.manual.automatic,
+            "0219: a manual mission is preserved without adopting or duplicating it");
+        f = fresh(); due(); quiet(() => auto.tick());
+        let entry = Object.values(Memory.lootTargets)[0]; Memory.settings.allies.push("Idle219");
+        assert(quiet(() => looting.checkHealth(entry)) && !Memory.lootTargets[entry.id],
+            "0219: the per-action looter gate revokes a newly allied automatic target immediately");
+        f = fresh(); due(); quiet(() => auto.tick()); entry = Object.values(Memory.lootTargets)[0];
+        f.room.controller.my = true;
+        assert(quiet(() => looting.checkHealth(entry)) && !Memory.lootTargets[entry.id],
+            "0219: the per-action looter gate refuses a room that became ours");
+        f = fresh(); due(); quiet(() => auto.tick()); entry = Object.values(Memory.lootTargets)[0];
+        f.room.controller.owner.username = "Ally219"; quiet(() => advance());
+        assert(!Memory.lootTargets[entry.id] && !Memory.autoLoot.candidates[target],
+            "0219: pruning an allied candidate also cancels its automatic mission");
+        f = fresh(); due(); quiet(() => auto.tick()); Memory.settings.autoLoot.enabled = false; quiet(() => auto.tick());
+        assert(!Object.keys(Memory.lootTargets).length, "0219: switching autoLoot off cancels ongoing automatic missions");
+
+        f = fresh(); Memory.settings.autoLoot.maxCandidates = 2; addRoom("E82S80"); addRoom("E83S80"); auto.tick();
+        assert(Object.keys(Memory.autoLoot.candidates).length === 2 &&
+            Object.values(Memory.autoLoot.candidates).every((row) => Array.isArray(row) && row.length === 3),
+            "0219: persisted candidates are bounded and contain only idle tick, sample tick and owner");
+        Memory.settings.autoLoot.maxCandidates = 1; advance();
+        assert(Object.keys(Memory.autoLoot.candidates).length === 1,
+            "0219: lowering maxCandidates prunes the existing roster");
+        delete Game.rooms[target]; delete Memory.rooms.E82S80; delete Memory.rooms.E83S80;
+        Memory.rooms[target].lastVisit = Game.time - 8000; advance(8000);
+        assert(!Memory.autoLoot.candidates[target], "0219: candidates without fresh observations expire and are not reinserted from stale intel");
+
+        f = fresh(); auto.tick(); delete Game.rooms[target]; Game.time += 59;
+        let observations = [];
+        const obsA = { id: "obs219a", room: { name: home }, observeRoom(name) { observations.push(name); return OK; } };
+        const obsB = { id: "obs219b", room: { name: "E79S80" }, observeRoom(name) { observations.push(name); return OK; } };
+        Game.map.getRoomLinearDistance = () => 1;
+        observerUtil.myObservers = () => [obsA, obsB];
+        observer.run(obsA); observer.run(obsB);
+        assert(observations.length === 1 && observations[0] === target,
+            "0219: candidate vision uses the shared observer budget exactly once across multiple observers");
+        assert(!auto.observe([obsA]), "0219: a pending candidate observation is not requested repeatedly");
+        observations = []; Game.time += 60; Memory.observeRequests.E85S80 = Game.time + 10;
+        observer.run(obsA); observer.run(obsB);
+        assert(observations.length === 1 && observations[0] === "E85S80",
+            "0219: explicit console observation keeps priority over automatic loot candidates");
+        delete Memory.observeRequests.E85S80; Game.time++; Game.map.getRoomLinearDistance = () => 100;
+        assert(!auto.observe([obsA]), "0219: out-of-range candidates do not consume an observer action");
+    } finally {
+        Memory.rooms = saved.rooms; Memory.settings = saved.settings; Memory.autoLoot = saved.auto;
+        Memory.lootTargets = saved.loot; Memory.lootTarget = saved.legacy; Memory.opponents = saved.opponents;
+        Memory.lootSequence = saved.sequence; Memory.stats = saved.stats; Memory.observeRequests = saved.observeRequests;
+        Memory.layoutRequests = saved.layoutRequests; Game.rooms = saved.gameRooms; Game.structures = saved.structures;
+        Game.creeps = saved.creeps; Game.time = saved.time; remotes.roomDistance = saved.distance;
+        routing.findRoute = saved.route; market.snapshot = saved.snapshot; population.scaledBody = saved.body;
+        cpu.band = saved.band; looting.startMission = saved.start; drain.prepareTransit = saved.prepare;
+        drain.spawnRoom = saved.drainSpawn;
+        observerUtil.myObservers = saved.observers; Game.map.getRoomLinearDistance = saved.linear;
+    }
+}
+
 // ROADMAP 0216: tower drain gates and role transitions.
 {
     const drain = require(path.join(PROJECT, "src/rooms/towerDrain"));

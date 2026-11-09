@@ -35,6 +35,7 @@ detalhe.
 
 | #    | Feature | Status | Notas |
 |------|---------|--------|-------|
+| 0219 | [Saque automático de salas inativas](features/0219-auto-loot/spec.md) | done (local) | Amostras a cada 60 ticks, inatividade >3600, ROI com preços/corpos/viagens/CPU/drain, roster limitado e observers compartilhados; 48 assertions novas. Grunt/deploy e aceite live pendentes por restrição da unidade C. |
 | 0218 | [Trânsito por salas de oponentes passivos](features/0218-transit-through-passive-rooms/spec.md) | done (local) | Toda missão de saque: routing opt-in para looter/drainer, fila de probe/drenagem de trânsito, liberações temporárias revogáveis por dano e caches/TTL/relay consistentes. Critérios 1–7 no smoke; build, deploy e aceite live W4N48→W7N48 pendentes por restrição desta unidade. |
 | 0217 | [CPU dos looters em rotas longas](features/0217-looter-cpu/spec.md) | done (local) | ARK-344, medição ao vivo 2026-11-09: menos re-checagens em trânsito e limite de looters com bucket baixo. |
 | 0216 | [Drenar torres antes do saque](features/0216-tower-drain/spec.md) | done (local) | ARK-343, pedido do usuário 2026-11-09: drainer TOUGH/HEAL testa a sala e seca as torres antes dos looters; lembra por oponente quem não reage. Caso real W7N48. |

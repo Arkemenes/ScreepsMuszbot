@@ -904,6 +904,19 @@ const defaults = {
         // doesn't mean "raid them whenever possible" until asked for.
         autoRaid: false,
     },
+    autoLoot: {
+        enabled: true,
+        idleTicks: 3600,
+        sampleTicks: 60,
+        maxSampleGap: 120,
+        maxCandidates: 50,
+        candidateTtl: 7200,
+        maxMissions: 2,
+        // Credits per looter tick; price CPU even when energy loot is cheap.
+        cpuCostPerLooterTick: 0.001,
+        priceMaxAge: 3600,
+        handlingTicks: 20,
+    },
     loot: {
         // Ignore regenerating spawn trickles and other tiny energy piles.
         minEnergyAmount: 30,

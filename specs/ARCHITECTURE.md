@@ -1,5 +1,28 @@
 # Architecture — estado atual
 
+## Saque automático local (0219)
+
+`rooms/autoLoot.js` mantém no máximo `autoLoot.maxCandidates` (50) candidatas
+estrangeiras identificadas no intel, com `[idleSince, sampledAt, owner]` em
+`Memory.autoLoot.candidates`; poda intel inválido/próprio/aliado e amostras
+vencidas por `candidateTtl` (7200). `tick` sob guard após o intel amostra visão
+real a cada 60 ticks; creep do dono ou spawn produzindo reiniciam a janela,
+mudança de dono ou gap >120 também. Observers usam o mesmo orçamento global
+de uma sala/tick, após pedidos explícitos e antes de highway/exploração.
+Mais de 3600 ticks amostrados permitem estimar ROI pelo snapshot existente
+do mercado, capacidade/custo de `scaledBody`, `looting.tripHops` e
+`freshTripFits`; incluem vidas de looter, CPU por tick, complemento máximo da
+mãe e reserva de drainers, sem consultas extras ao mercado. Rota/preço ausente,
+ROI não positivo, mãe em defesa, limite zero de looters ou falta de sala apta
+a drainer adiam. Somente bandas CPU normal/full iniciam, com cap padrão de duas
+missões automáticas. `looting.startMission` é também `global.lootRoom`, mantendo
+drain/relay/trânsito; missão automática ganha `automatic`/`autoOwner`, e atividade,
+off switch, aliança ou troca de dono revogam autorização. `checkHealth` revalida
+o alvo automático antes de ações/spawn de looters. Missões manuais continuam
+independentes. `autoLootStatus(room?)` mostra diagnóstico/ROI no heap;
+`Memory.stats.autoLoot` guarda só agregado e última decisão. Build/deploy não
+executados nesta unidade; [spec 0219](features/0219-auto-loot/spec.md).
+
 ## Laboratório local: prova standalone (0215 / ARK-318)
 
 `tools/simulation/` controla componentes oficiais (`screeps` 4.3.0, engine 4.3.0, driver 5.3.0) no WSL2, com dependências fora do projeto Windows. Storage em socket Unix, runner, processor e main são iniciados em mundos novos; não expõe backend HTTP nem publica no cliente. Suporta tanto cenários sintéticos (duas salas E0S0/E1S0 com travessia e A/A determinístico) quanto importação de salas oficiais via API (`tools/simulation/capture.cjs`, validado com W7N49 e 312 objetos físicos). Executa expressões de console pelo mecanismo nativo `users.console`, registrando retorno, logs e erros no replay e na saída do CLI. O runner aceita fixtures e o bundle real do Muszbot (`tools/simulation/build.cjs` com module-concat, sem invocar o Grunt público). `simulate.cjs` orquestra captura, bundle, engine e renderização independente em GIF via `render.py`, desenhando estruturas, creeps e saída de console. Detalhe: [spec 0215](features/0215-local-simulation-lab/spec.md) e [tasks](features/0215-local-simulation-lab/tasks.md).

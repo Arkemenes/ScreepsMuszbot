@@ -254,6 +254,7 @@ var observer = {
             // exactly as before ROADMAP 0056, no coordination overhead.
             if (serveLayoutRequests([structure])) return;
             if (serveObserveRequests([structure])) return;
+            if (require("../rooms/autoLoot").observe([structure])) return;
             if (throttledHighwayScan([structure])) return;
             throttledExplore([structure]);
             return;
@@ -267,6 +268,7 @@ var observer = {
         observedThisTick =
             serveLayoutRequests(observers) ||
             serveObserveRequests(observers) ||
+            require("../rooms/autoLoot").observe(observers) ||
             throttledHighwayScan(observers) ||
             throttledExplore(observers);
     },

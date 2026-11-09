@@ -350,6 +350,7 @@ module.exports.loop = function () {
                 if (!roomLogic.shouldRunIntel(r)) return;
                 guard("intel:" + r.name, () => roomLogic.getIntel(r));
             });
+            guard("autoLoot", () => require("./rooms/autoLoot").tick());
             // plan the city layout for each room in our empire
             _.forEach(Game.myRooms, (r) =>
                 guard("plan:" + r.name, () => roomLogic.planCity(r))
@@ -559,6 +560,7 @@ module.exports.loop = function () {
                 Object.keys(counts).forEach((k) => cpuMeter.add("intents", k, counts[k] * intentMeter.INTENT_CPU, counts[k]));
             });
             guard("stats", () => utils.stats());
+            guard("autoLootStats", () => require("./rooms/autoLoot").publishStats());
             cpuMeter.endTick();
             if (cpuReport.due()) guard("cpuReport", maybeCpuReport);
         });
