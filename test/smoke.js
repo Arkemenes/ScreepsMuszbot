@@ -14393,6 +14393,194 @@ function mineralStore(resources, freeCap) {
         });
         return { c, actions };
     };
+    // ROADMAP 0217: negative room scans are shared, but distance is always per creep.
+    {
+        const cfg = require(path.join(PROJECT, "src/utils/config"));
+        const idleTicks = cfg.get("loot.wayPickupIdleTicks");
+        const finds = {};
+        let eligibilityChecks = 0;
+        const dust = { resourceType: RESOURCE_ENERGY, get amount() { eligibilityChecks++; return 1; },
+            pos: new RoomPosition(20, 20, "WayIdle0217") };
+        let floor = [dust];
+        const transit = { name: "WayIdle0217", find: (type) => {
+            finds[type] = (finds[type] || 0) + 1;
+            return type === FIND_DROPPED_RESOURCES ? floor : [];
+        } };
+        const first = mkLooter(transit, {}, 500).c;
+        const second = mkLooter(transit, {}, 500).c;
+        first.name = "wayFirst0217"; second.name = "waySecond0217";
+        Game.time++;
+        const start = Game.time;
+        const empty = looting.wayPile(first);
+        Game.time++;
+        const shared = looting.wayPile(second);
+        Game.time = start + idleTicks - 1;
+        const stillIdle = looting.wayPile(first);
+        const oneScan = [FIND_DROPPED_RESOURCES, FIND_TOMBSTONES, FIND_RUINS]
+            .every((type) => finds[type] === 1);
+        assert(!empty && !shared && !stillIdle && oneScan && eligibilityChecks === 1,
+            "0217: a room with nothing eligible is not scanned again within wayPickupIdleTicks");
+        const fresh = { id: "wayFresh0217", resourceType: "Z", amount: 1,
+            pos: new RoomPosition(21, 20, transit.name) };
+        floor = [fresh];
+        const delayed = looting.wayPile(second);
+        Game.time = start + idleTicks;
+        const discovered = looting.wayPile(second);
+        assert(shared === null && delayed === null && oneScan && discovered === fresh &&
+            [FIND_DROPPED_RESOURCES, FIND_TOMBSTONES, FIND_RUINS].every((type) => finds[type] === 2),
+            "0217: a room scan is shared and new loot is seen after the idle window");
+        first.pos = new RoomPosition(1, 1, transit.name);
+        const far = looting.wayPile(first);
+        const close = looting.wayPile(second);
+        first.pos = new RoomPosition(20, 20, transit.name);
+        Game.time++;
+        assert(far === null && close === fresh && looting.wayPile(first) === fresh,
+            "0217: eligible loot outside one looter's range never caches the room as empty");
+        floor = [];
+        Game.time++;
+        const drained = looting.wayPile(first);
+        floor = [fresh];
+        Game.time++;
+        assert(drained === null && looting.wayPile(second) === null,
+            "0217: a room that loses its loot starts a new shared idle window");
+        for (let i = 0; i < cfg.get("loot.wayPickupCacheRooms"); i++) {
+            const room = { name: "WayBound0217-" + i, find: () => [] };
+            looting.wayPile(mkLooter(room, {}, 500).c);
+        }
+        assert(looting.wayPile(second) === fresh,
+            "0217: the bounded empty-room cache evicts its oldest room at wayPickupCacheRooms");
+    }
+
+    // ROADMAP 0217: room transitions alone preserve both expensive decisions.
+    {
+        const remotesMod = require(path.join(PROJECT, "src/rooms/remotes"));
+        const savedRooms = Game.rooms;
+        const savedDistance = remotesMod.roomDistance;
+        const savedPick = looting.deliveryDestination;
+        const savedStorage = REG.lmStorage;
+        const savedCapacity = lootMother.storage.store.getFreeCapacity;
+        let capacity = 100000;
+        let picks = 0;
+        let distances = 0;
+        Game.rooms = { LootMother: lootMother };
+        REG.lmStorage = lootMother.storage;
+        lootMother.storage.store.getFreeCapacity = () => capacity;
+        remotesMod.roomDistance = () => { distances++; return 1; };
+        looting.deliveryDestination = (...args) => { picks++; return savedPick(...args); };
+        try {
+            const c = mkLooter({ name: "MemoStart0217" }, { energy: 50 }, 0).c;
+            c.name = "memoTravel0217";
+            c.memory.unloading = true;
+            Game.time++;
+            const start = Game.time;
+            const first = looterMod.headroom(c);
+            const initialDistances = distances;
+            c.room = { name: "MemoNext0217" };
+            c.pos = new RoomPosition(20, 20, c.room.name);
+            Game.time++; c.ticksToLive--;
+            const second = looterMod.headroom(c);
+            travelledTo = null;
+            looterMod.run(c);
+            assert(picks === 1 && initialDistances === 2 && distances === initialDistances &&
+                first.mustHeadHome === second.mustHeadHome && first.tripTooLong === second.tripTooLong &&
+                travelledTo === "LootMother",
+                "0217: a delivery pick and headroom survive a room change within their TTL");
+            const cfg = require(path.join(PROJECT, "src/utils/config"));
+            Game.time = start + cfg.get("loot.headroomRecheckTicks", 5);
+            c.ticksToLive = 1400 - (Game.time - start);
+            looterMod.headroom(c);
+            assert(distances === initialDistances + 1 && picks === 1,
+                "0217: headroom still expires while the delivery memo remains valid");
+            c.ticksToLive = 50;
+            const shortLife = looterMod.headroom(c);
+            assert(shortLife.mustHeadHome && distances === initialDistances + 2,
+                "0217: an unexpected life change still invalidates headroom immediately");
+            c.store.energy = 0; c.store.Z = 50;
+            looterMod.headroom(c);
+            assert(picks === 2 && distances === initialDistances + 4,
+                "0217: a cargo resource change still invalidates headroom and delivery");
+            capacity = 49;
+            travelledTo = null;
+            looterMod.run(c);
+            assert(picks === 3 && travelledTo === null,
+                "0217: a cached destination still needs capacity for the entire cargo");
+            capacity = 100000;
+            Game.time += cfg.get("loot.deliveryCacheTicks", 20);
+            c.ticksToLive = 30;
+            travelledTo = null;
+            looterMod.run(c);
+            assert(picks === 4 && travelledTo === "LootMother",
+                "0217: a cached delivery miss expires at deliveryCacheTicks");
+        } finally {
+            Game.rooms = savedRooms;
+            remotesMod.roomDistance = savedDistance;
+            looting.deliveryDestination = savedPick;
+            lootMother.storage.store.getFreeCapacity = savedCapacity;
+            if (savedStorage === undefined) delete REG.lmStorage;
+            else REG.lmStorage = savedStorage;
+            Game.time++;
+        }
+    }
+
+    // ROADMAP 0217: both replacement counts and mission selection use the band limit.
+    {
+        const tier = require(path.join(PROJECT, "src/utils/cpuTier"));
+        const cfg = require(path.join(PROJECT, "src/utils/config"));
+        const saved = { creeps: Game.creeps, targets: Memory.lootTargets,
+            settings: Memory.settings, bucket: Game.cpu.bucket };
+        const a = { id: "quotaA0217", room: RN, from: "LootMother", noDrain: true };
+        const b = { id: "quotaB0217", room: "LootSecond", from: "LootMother", noDrain: true };
+        Game.creeps = {};
+        Memory.lootTargets = { [a.id]: a, [b.id]: b };
+        Memory.settings = { ...saved.settings, cpu: { ...saved.settings.cpu,
+            bands: { hysteresis: 0, exitHeadroom: null } } };
+        const member = (name, mission) => {
+            const c = mkLooter(lootRoomObj, {}, 500).c;
+            c.name = name; c.memory.lootId = mission.id; c.memory.targetRoom = mission.room;
+            Game.creeps[name] = c;
+            return c;
+        };
+        const bucket = (value) => { Game.time++; Game.cpu.bucket = value; tier.reset(); };
+        try {
+            const lowLimit = cfg.get("loot.maxHaulersLowBucket");
+            const normalLimit = cfg.get("loot.maxHaulers");
+            bucket(2000);
+            const emptyLow = looting.lootersWanted(lootMother) === 2 * lowLimit && looting.nextLoot(lootMother) === a;
+            const deployed = member("quotaAFirst0217", a);
+            Game.time++;
+            const otherLow = looting.lootersWanted(lootMother) === lowLimit && looting.nextLoot(lootMother) === b;
+            member("quotaAExtra0217", a); member("quotaBFirst0217", b);
+            Game.time++;
+            const fullLow = looting.lootersWanted(lootMother) === 0 && looting.nextLoot(lootMother) === null;
+            let existingPickups = 0;
+            deployed.pickup = () => { existingPickups++; return OK; };
+            looterMod.run(deployed);
+            const stillActive = !!Memory.lootTargets[a.id] && !!Memory.lootTargets[b.id] &&
+                !deployed.memory.unloading && existingPickups === 1;
+            bucket(6000);
+            const normal = looting.lootersWanted(lootMother) === 2 * normalLimit - 3 && looting.nextLoot(lootMother) === b;
+            bucket(500);
+            const criticalPause = looting.lootersWanted(lootMother) === 0 && looting.nextLoot(lootMother) === null;
+            Memory.settings.cpu.pauseLootersInCritical = false;
+            delete Game.creeps.quotaBFirst0217;
+            Game.time++;
+            const criticalLimit = looting.lootersWanted(lootMother) === lowLimit && looting.nextLoot(lootMother) === b;
+            assert(lowLimit === 1 && normalLimit === 3 && emptyLow && otherLow && fullLow && stillActive &&
+                normal && criticalPause && criticalLimit,
+                "0217: a low bucket limits each mission to maxHaulersLowBucket and a normal bucket restores maxHaulers");
+            Memory.settings.loot = { ...Memory.settings.loot, maxHaulersLowBucket: 2, maxHaulers: 4 };
+            bucket(2000);
+            const customLow = looting.lootersWanted(lootMother) === 2 && looting.nextLoot(lootMother) === b;
+            bucket(6000);
+            assert(customLow && looting.lootersWanted(lootMother) === 6 && looting.nextLoot(lootMother) === b,
+                "0217: both mission limits honor their config overrides");
+        } finally {
+            Game.creeps = saved.creeps; Memory.lootTargets = saved.targets;
+            Memory.settings = saved.settings; Game.cpu.bucket = saved.bucket;
+            tier.reset(); Game.time++;
+        }
+    }
+
     Game.time++;
     let lt = mkLooter(lootRoomObj, {}, 500);
     looterMod.run(lt.c);

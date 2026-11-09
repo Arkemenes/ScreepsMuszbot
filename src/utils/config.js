@@ -908,15 +908,19 @@ const defaults = {
         // Ignore regenerating spawn trickles and other tiny energy piles.
         minEnergyAmount: 30,
         maxHaulers: 3,
+        maxHaulersLowBucket: 1,
         maxHops: 10,
         ticksPerHop: 50,
         returnMargin: 50,
-        // Heap reuse of a looter's delivery pick while it stays in one room.
+        // Heap reuse of a looter's delivery pick, including across room changes.
         deliveryCacheTicks: 20,
         // ROADMAP 0188: a looter keeps its pile this long before a new path search
         pileRepickTicks: 10,
         // ROADMAP 0189: on the way out, take drops/tombstones/ruins this close; 0 = off
         wayPickupRange: 10,
+        // ROADMAP 0217: share only empty transit-room scans in a bounded heap cache.
+        wayPickupIdleTicks: 10,
+        wayPickupCacheRooms: 100,
         // ROADMAP 0187: 2+ looters form a relay chain over equal path
         // segments; lootRoom(target, mother, {relay:false}) opts one mission out.
         relay: true,

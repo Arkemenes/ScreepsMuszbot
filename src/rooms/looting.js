@@ -95,20 +95,32 @@ function scanPiles(room) {
 // takes floor loot it passes - drops, tombstones (a fallen looter's cargo),
 // ruins - within loot.wayPickupRange tiles. Never in a room of ours (that is
 // the haulers' salvage) nor in the mission room (collect() owns it there).
+// ROADMAP 0217: only a room with no eligible floor loot can skip future scans;
+// a pile outside one creep's range may still be in range of the next looter.
+const wayIdleRooms = new Map(); // room name -> last empty scan tick (heap only)
 function wayPile(creep) {
     const range = config.get("loot.wayPickupRange", 10);
     const room = creep.room;
     if (!(range > 0) || room.name === creep.memory.targetRoom || (room.controller && room.controller.my)) return null;
-    const near = [];
-    for (const p of roomCache.droppedResources(room).concat(roomCache.tombstones(room), roomCache.ruins(room))) {
-        if (creep.pos.getRangeTo(p) <= range && lootResource(p)) near.push(p);
+    const idleTicks = config.get("loot.wayPickupIdleTicks", 10);
+    const idle = wayIdleRooms.get(room.name);
+    if (idle !== undefined && Game.time >= idle && Game.time - idle < idleTicks) return null;
+    wayIdleRooms.delete(room.name);
+    const eligible = salvage.excludeProtected(
+        roomCache.droppedResources(room).concat(roomCache.tombstones(room), roomCache.ruins(room))
+            .filter((p) => lootResource(p)), room);
+    if (!eligible.length) {
+        const maxRooms = Math.max(1, Math.floor(config.get("loot.wayPickupCacheRooms", 100)));
+        if (wayIdleRooms.size >= maxRooms) wayIdleRooms.delete(wayIdleRooms.keys().next().value);
+        wayIdleRooms.set(room.name, Game.time);
+        return null;
     }
+    const near = eligible.filter((p) => creep.pos.getRangeTo(p) <= range);
     if (!near.length) return null;
-    const open = salvage.excludeProtected(near, room);
     // floor first (0169), then the closest tile - no path search on the way
     let best = null;
     let bestKey = Infinity;
-    for (const p of open) {
+    for (const p of near) {
         const key = salvage.decayTier(p) * 100 + creep.pos.getRangeTo(p);
         if (key < bestKey) { best = p; bestKey = key; }
     }
@@ -204,15 +216,16 @@ function candidates(motherRoom) {
     if (mem && mem.defenseActive) return [];
     // looting is optional: no new looters while the CPU bucket is in its critical band
     if (config.get("cpu.pauseLootersInCritical", true) && require("../utils/cpuTier").band() === "critical") return [];
-    const limit = config.get("loot.maxHaulers", 3);
-    return entries.map((entry) => ({ entry, count: looters(entry).length }))
+    const band = require("../utils/cpuTier").band();
+    const limit = band === "low" || band === "critical"
+        ? config.get("loot.maxHaulersLowBucket", 1) : config.get("loot.maxHaulers", 3);
+    return entries.map((entry) => ({ entry, count: looters(entry).length, limit }))
         .filter(({ entry, count }) => count < limit &&
             (!entry.drain || entry.drain.phase === "clear" || entry.drain.phase === "aborted"));
 }
 
 function lootersWanted(motherRoom) {
-    const limit = config.get("loot.maxHaulers", 3);
-    return candidates(motherRoom).reduce((n, item) => n + limit - item.count, 0);
+    return candidates(motherRoom).reduce((n, item) => n + item.limit - item.count, 0);
 }
 
 function nextLoot(motherRoom) {

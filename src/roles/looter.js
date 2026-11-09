@@ -20,14 +20,14 @@ const handoff = require("../utils/handoff");
 const relayWaits = new Map();
 
 // Heap: each delivery pick runs a room-graph search per owned room
-// (remotes.roomDistance), so reuse it while the looter stays in one room.
+// (remotes.roomDistance), so reuse it across room changes within its TTL.
 // A cached target is re-resolved and re-checked for capacity on every use.
 const deliveries = new Map();
 
 function deliveryDestination(creep, resource) {
     const ttl = config.get("loot.deliveryCacheTicks", 20);
     const memo = deliveries.get(creep.name);
-    if (memo && memo.room === creep.room.name && memo.resource === resource &&
+    if (memo && memo.resource === resource &&
         Game.time >= memo.tick && Game.time - memo.tick < ttl) {
         if (!memo.id) return null;
         const dest = Game.getObjectById(memo.id);
@@ -76,7 +76,7 @@ function mustHeadHomeNow(creep) {
     return ttl < hops * config.get("loot.ticksPerHop", 50) + config.get("loot.returnMargin", 50);
 }
 
-// Reuse the route-life decisions for five ticks while the looter stays in one room.
+// Reuse the route-life decisions for five ticks, including across room changes.
 const headroomChecks = new Map(); // creep name -> { tick, room, mustHeadHome, tripTooLong }
 
 function headroom(creep) {
@@ -87,7 +87,7 @@ function headroom(creep) {
     const cargo = cargoResource(creep);
     const ttlUnchangedApartFromAge = !Number.isFinite(ttl) || !Number.isFinite(memo && memo.ttl) ||
         ttl === memo.ttl - elapsed;
-    if (memo && memo.room === creep.room.name && memo.cargo === cargo && elapsed < every && ttlUnchangedApartFromAge) {
+    if (memo && memo.cargo === cargo && elapsed < every && ttlUnchangedApartFromAge) {
         return {
             mustHeadHome: memo.mustHeadHome,
             tripTooLong: creep.store.getUsedCapacity() > 0 ? false : memo.tripTooLong,
