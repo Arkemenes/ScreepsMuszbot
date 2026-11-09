@@ -847,6 +847,9 @@ Buscas repetidas (0152, defaults ligados): `hauler` ocioso busca ao ficar ocioso
 válido e nada de maior prioridade (spawn/extension com fome, torre crítica, storage abaixo da reserva) apareceu. Contadores nos spans:
 `hauler.idleSkip`, `builder.idleSkip`, `hauler.deliverKept`.
 
+Carga sacada do storage (`memory.fromStorage`, ARK-286) sem consumidor fica retida no hauler, mas por no máximo `hauler.holdMaxTicks` (60, ARK-341,
+contado em `memory.holdSince`). Ao vencer, a carga volta a poder ir para o storage; sem o prazo, os haulers travavam a sala abaixo da reserva.
+
 Salvage de hauler (0188): o `run()` chama `roomLootJob(room)`, que dá uma resposta por sala/tick a todos os haulers vazios e reaproveita um `null` por `hauler.battlefieldLootIdleTicks` (5) enquanto as contagens de drop/tombstone/ruína não mudam. Cadência do terminal (0188): `terminalOps.tickInterval` 10 (era 5), dentro do cooldown de 10 do terminal. Distância de salas (0188): `remotes.roomDistance` guarda o número de hops no heap por `routing.roomDistanceTicks` (1500).
 
 Salvage de hauler (0186): `battlefieldLootJob()` reutiliza a lista estrutural

@@ -1605,7 +1605,25 @@ assert(hle._from !== "stor3",
     assert(skipped && held._to === "spawn1",
         "ARK-286: a hauler holding a storage load skips the delivery cascade while spawn/extensions are full and wakes when they are hungry (" +
             skipped + "," + held._to + ")");
+    assert(held.memory.holdSince === undefined,
+        "ARK-341: delivering to a consumer restarts the hold timer (" + held.memory.holdSince + ")");
     spawn.store = savedSpawnStore; room.energyAvailable = savedEA; room.energyCapacityAvailable = savedECA;
+    // ARK-341: the hold is bounded, otherwise holders deadlock a room below its reserve
+    const bounded = mkFull("HlBounded", true);
+    Game.time++;
+    hauler.run(bounded);
+    const holdStart = bounded.memory.holdSince;
+    Game.time = holdStart + 59;
+    hauler.run(bounded);
+    const heldBeforeLimit = bounded.memory.fromStorage === true && bounded._to === undefined;
+    Game.time = holdStart + 60;
+    hauler.run(bounded);
+    const releasedAtLimit = bounded.memory.fromStorage === undefined && bounded.memory.holdSince === undefined;
+    Game.time++;
+    hauler.run(bounded);
+    assert(holdStart !== undefined && heldBeforeLimit && releasedAtLimit && bounded._to === "stor3",
+        "ARK-341: a storage-drawn load is held for hauler.holdMaxTicks, then goes back to storage (" +
+            [holdStart, heldBeforeLimit, releasedAtLimit, bounded._to].join() + ")");
 }
 room.storage = null;
 

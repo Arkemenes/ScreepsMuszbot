@@ -572,6 +572,9 @@ const defaults = {
         // nothing of higher priority (hungry spawn/extension, critical tower, storage below reserve)
         // appeared; 1 = pick again every tick (old behaviour)
         deliverRepickTicks: 5,
+        // ARK-341: a load drawn from storage with no consumer is held this many ticks before it
+        // may go back to storage; 0 = hold without limit (can deadlock the room)
+        holdMaxTicks: 60,
         // ROADMAP 0188: an empty battlefield-loot scan of a room is reused this many ticks
         // while its drop/tombstone/ruin counts stay the same; 1 = scan every tick
         battlefieldLootIdleTicks: 5,

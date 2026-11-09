@@ -53,6 +53,7 @@ function tunables() {
         tunablesCache = {
             repickTicks: config.get("hauler.repickTicks", 5),
             deliverRepickTicks: config.get("hauler.deliverRepickTicks", 5),
+            holdMaxTicks: config.get("hauler.holdMaxTicks", 60),
             bigDropLoad: config.get("hauler.bigDropLoad", 500),
             minDropLoad: config.get("hauler.minDropLoad", 100),
             minContainerLoad: config.get("hauler.minContainerLoad", 1000),
@@ -1178,6 +1179,20 @@ function holdSkip(creep) {
     if (!mark || !mark.hold || mark.room !== creep.room.name || Game.time < mark.tick || Game.time - mark.tick >= every) return false;
     return spawnExtFull(creep.room);
 }
+// ARK-341: an unbounded hold deadlocked W7N49: every hauler kept a storage load with no
+// consumer, so nothing carried mined energy to storage and it never rose back above its
+// reserve. After hauler.holdMaxTicks of waiting the cargo may go back to storage; that caps
+// the ARK-286 withdraw/deposit loop at one cycle per interval. 0 keeps the hold unbounded.
+function holdExpired(creep) {
+    const max = tunables().holdMaxTicks;
+    if (!(max > 0)) return false;
+    const since = creep.memory.holdSince;
+    if (since === undefined || Game.time < since) {
+        creep.memory.holdSince = Game.time;
+        return false;
+    }
+    return Game.time - since >= max;
+}
 function markIdle(creep, hold) {
     idleChecks[creep.name] = { tick: Game.time, room: creep.room.name, hold: !!hold };
     if (Game.time - idleChecksGc >= 300 || Game.time < idleChecksGc) {
@@ -1907,6 +1922,7 @@ function loadEnergyNow(creep, src) {
     // instead); a later load from anywhere else makes the cargo depositable again
     if (target === storage) creep.memory.fromStorage = true;
     else delete creep.memory.fromStorage;
+    delete creep.memory.holdSince;
     if (src.dest) creep.memory.forcedDeliver = src.dest;
     if (src.craftOwner) { creep.memory.fundedCraft = src.craftOwner; reservations.claimDeliver(creep, src.dest); }
     const trackBoost = Memory.rooms && Memory.rooms[creep.room.name] && Memory.rooms[creep.room.name].labBoostReservations;
@@ -2017,6 +2033,7 @@ var hauler = {
             delete creep.memory.forcedDeliver;
             delete creep.memory.fundedCraft;
             delete creep.memory.fromStorage;
+            delete creep.memory.holdSince;
             reservations.releaseDeliver(creep);
         } else if (creep.memory.job !== "deliver" && free === 0) {
             creep.memory.job = "deliver";
@@ -2141,16 +2158,25 @@ var hauler = {
                 const storage = roomStorage(creep.room);
                 if (creep.memory.fromStorage && storage && storage.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
                     delete creep.memory.fromStorage;
+                    delete creep.memory.holdSince;
                     return;
                 }
                 creep.memory.recycle = true;
                 noStorageEconomy.recycle(creep);
                 return;
             }
-            if (creep.memory.fromStorage) markIdle(creep, true);
+            if (creep.memory.fromStorage) {
+                if (holdExpired(creep)) {
+                    delete creep.memory.fromStorage;
+                    delete creep.memory.holdSince;
+                } else {
+                    markIdle(creep, true);
+                }
+            }
             idleNear(creep);
             return;
         }
+        if (creep.memory.holdSince !== undefined) delete creep.memory.holdSince;
         if (idleChecks[creep.name]) delete idleChecks[creep.name];
         const target = Game.getObjectById(id);
         if (!target) return;
