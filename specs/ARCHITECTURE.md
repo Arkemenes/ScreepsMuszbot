@@ -1,5 +1,15 @@
 # Architecture — estado atual
 
+## Stats em segmento (0223)
+
+`utils/statsStore.js` mantém `Memory.stats` como propriedade não enumerável (`attach`
+em `memory.wrap`), fora da serialização por tick, e publica o objeto no segmento fixo
+**99** a cada `stats.segment.flushTicks` (12). `planStore` não aloca o 99. Um reset
+global recomeça com `{}`; o primeiro `stats()` reconstrói o objeto. O `exporter.py` lê o
+segmento e usa `/api/user/memory?path=stats` como fallback. `stats.segment.enabled =
+false` devolve os stats à Memory e esvazia o segmento. Troca do exporter:
+[`docs/exporter-deploy.md`](../docs/exporter-deploy.md).
+
 ## Saque automático em duas camadas e rota compartilhada (0220, 0221)
 
 0220 substitui a amostragem uniforme descrita em 0219. `rooms/autoLoot.js` faz um

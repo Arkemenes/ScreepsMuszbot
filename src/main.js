@@ -561,6 +561,7 @@ module.exports.loop = function () {
             });
             guard("stats", () => utils.stats());
             guard("autoLootStats", () => require("./rooms/autoLoot").publishStats());
+            guard("statsFlush", () => require("./utils/statsStore").flush());
             cpuMeter.endTick();
             if (cpuReport.due()) guard("cpuReport", maybeCpuReport);
         });

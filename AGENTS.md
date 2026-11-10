@@ -116,6 +116,8 @@ Use the Screeps API (below) only for what the exporter does not publish.
   `.../api/v1/label/__name__/values`.
 - URL-encode PromQL braces/quotes (`%7B`, `%7D`, `%22`). Read only: never
   change containers, compose files or Grafana from a "read data" task.
+- To publish a new `exporter.py` when the user asks, follow
+  [`docs/exporter-deploy.md`](docs/exporter-deploy.md).
 
 ## Live game data (Screeps API)
 

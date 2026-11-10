@@ -35,6 +35,7 @@ detalhe.
 
 | #    | Feature | Status | Notas |
 |------|---------|--------|-------|
+| 0223 | [Memory.stats em segmento](features/0223-stats-segment/spec.md) | done (local) | ARK-354, 2026-11-10: stats fora da serialização por tick, segmento 99 ~1x/min, exporter com fallback. Procedimento em `docs/exporter-deploy.md`. |
 | 0222 | [Reduzir CPU fixa](features/0222-fixed-cpu-cut/spec.md) | done (local) | ARK-352, 2026-11-10: caches de observer/builder/renewal e retenção de swing/experiments. Meta de 1,0 CPU/tick não atingida no código (estimativa 0,12–0,48); itens descartados em `notes.md`. |
 | 0221 | [Rota compartilhada dos looters](features/0221-looter-shared-route/spec.md) | done (local) | ARK-351, 2026-11-10: uma busca por missão no heap, passo por índice, headroom por passos restantes. As missões seguem em qualquer faixa do bucket. |
 | 0220 | [autoLoot em duas camadas](features/0220-auto-loot-tiers/spec.md) | done (local) | ARK-350, 2026-11-10: survey ~1h, watch ~1 min de até 3 salas, break-even na Memory, observações bloqueadas em low/critical. |

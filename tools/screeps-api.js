@@ -50,7 +50,23 @@ function decode(data) {
     try { return JSON.parse(data); } catch (e) { return data; }
 }
 
+// ROADMAP 0223: Memory.stats is published to this segment and is no longer in Memory.
+const STATS_SEGMENT = 99;
+
+async function statsFromSegment(memPath) {
+    const json = await get("/api/user/memory-segment", { segment: STATS_SEGMENT, shard: SHARD });
+    if (!json.data) return undefined;
+    let value;
+    try { value = JSON.parse(json.data); } catch (err) { return undefined; }
+    for (const key of memPath.split(".").slice(1)) value = value === undefined || value === null ? undefined : value[key];
+    return value;
+}
+
 async function memory(memPath) {
+    if (memPath === "stats" || (memPath || "").startsWith("stats.")) {
+        const value = await statsFromSegment(memPath);
+        if (value !== undefined) return value;
+    }
     const json = await get("/api/user/memory", { path: memPath || "", shard: SHARD });
     return decode(json.data);
 }

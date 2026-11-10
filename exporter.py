@@ -6,6 +6,7 @@ SCREEPS_HOST = os.environ.get("SCREEPS_HOST", "screeps.com")
 SCREEPS_SHARD = os.environ.get("SCREEPS_SHARD", "shard3")
 TOKEN = os.environ["SCREEPS_TOKEN"]
 POLL_INTERVAL = int(os.environ.get("POLL_INTERVAL", "120"))
+STATS_SEGMENT = int(os.environ.get("STATS_SEGMENT", "99"))
 BASE_URL = f"https://{SCREEPS_HOST}"
 
 # --- Métricas já em uso, com dados reais ---
@@ -93,7 +94,7 @@ generic_stat_info = Gauge(
 
 
 def decode_data(data):
-    if data is None:
+    if not data:
         return None
     if isinstance(data, str) and data.startswith("gz:"):
         compressed = base64.b64decode(data[3:])
@@ -104,12 +105,27 @@ def decode_data(data):
     return data
 
 
+RATE_LIMITED = object()
+
+
 def fetch_stats():
+    # ROADMAP 0223: the bot publishes stats to a segment; Memory is only the fallback
+    # for a bot version that has not written the segment yet.
+    stats = fetch_stats_from("/api/user/memory-segment", {"segment": STATS_SEGMENT, "shard": SCREEPS_SHARD})
+    if stats is RATE_LIMITED:
+        return None
+    if isinstance(stats, dict) and stats:
+        return stats
+    stats = fetch_stats_from("/api/user/memory", {"path": "stats", "shard": SCREEPS_SHARD})
+    return None if stats is RATE_LIMITED else stats
+
+
+def fetch_stats_from(endpoint, params):
     try:
         r = requests.get(
-            f"{BASE_URL}/api/user/memory",
+            f"{BASE_URL}{endpoint}",
             headers={"X-Token": TOKEN},
-            params={"path": "stats", "shard": SCREEPS_SHARD},
+            params=params,
             timeout=10
         )
     except requests.exceptions.RequestException as e:
@@ -120,13 +136,17 @@ def fetch_stats():
         retry_after = int(r.headers.get("Retry-After", POLL_INTERVAL))
         print(f"Rate limit esgotado (429). Aguardando {retry_after}s (~{retry_after/3600:.1f}h).")
         time.sleep(retry_after)
-        return None
+        return RATE_LIMITED
 
     if not r.ok:
         print(f"Erro HTTP {r.status_code} ao buscar stats: {r.text[:200]}")
         return None
 
-    return decode_data(r.json().get("data"))
+    try:
+        return decode_data(r.json().get("data"))
+    except (ValueError, OSError) as e:
+        print(f"Resposta invalida de {endpoint}: {e}")
+        return None
 
 
 CPU_METER_GROUPS = ("modules", "roles", "structures", "creepRooms", "spans", "fns", "intents")

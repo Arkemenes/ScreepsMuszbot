@@ -19,6 +19,9 @@ module.exports = {
 
         tick = Game.time;
 
+        // ROADMAP 0223: stats stay reachable here but out of the serialized Memory
+        require("./statsStore").attach();
+
         fn();
 
         // there are two ways of saving Memory with different advantages and disadvantages

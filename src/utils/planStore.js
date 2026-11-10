@@ -23,12 +23,14 @@
 // genuine id collision can never resurface as the wrong room's plan.
 
 const BASE_SEGMENT = 10;
-const MAX_SEGMENT = 99;
+// 99 is reserved for utils/statsStore (ROADMAP 0223): the exporter reads it by a fixed id.
+const MAX_SEGMENT = 98;
 const MAX_ACTIVE = 10;
 const marketHistory = require("./marketHistoryStore");
 const energyReportStore = require("./energyReportStore");
 const energyFlowStore = require("./energyFlowStore");
 const activityStore = require("./activityStore");
+const statsStore = require("./statsStore");
 
 // roomName -> { buildings: [...], mincutBoundries: [...] }
 const heap = {};
@@ -175,7 +177,7 @@ function activate() {
     if (flowId !== null && !flowRestoring && energyFlowStore.writePending()) writePendingCount++;
     if (roiId !== null && !roiRestoring && activityStore.writePending()) writePendingCount++;
     const writing = writePendingCount > 0;
-    const limit = Math.max(1, MAX_ACTIVE - writePendingCount);
+    const limit = Math.max(1, MAX_ACTIVE - writePendingCount - (statsStore.wantsSlot() ? 1 : 0));
     const ids = [];
     const push = (id) => {
         if (id != null && ids.indexOf(id) === -1 && ids.length < limit) {

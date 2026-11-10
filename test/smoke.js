@@ -21173,3 +21173,105 @@ require("./simulationLabCases")(PROJECT, assert);
 }
 // END 0222
 
+// BEGIN 0223
+{
+    const store0223 = require(path.join(PROJECT, "src/utils/statsStore"));
+    const saved0223 = { memory: global.Memory, segments: RawMemory.segments, active: RawMemory.setActiveSegments, rooms: Game.myRooms };
+    const serialized0223 = () => JSON.parse(JSON.stringify(Memory));
+    try {
+        store0223.reset();
+        global.Memory = { settings: {}, rooms: {}, stats: { time: 5, cpu: { bucket: 1 } } };
+        store0223.attach();
+        assert(Memory.stats.cpu.bucket === 1 && serialized0223().stats === undefined,
+            "0223: Memory.stats stays readable and leaves the serialized Memory");
+        Memory.stats = { time: 6, cpu: { bucket: 2 } };
+        store0223.attach();
+        assert(Memory.stats.time === 6 && serialized0223().stats === undefined,
+            "0223: stats survive an assignment without returning to the serialized Memory");
+
+        RawMemory.segments = {};
+        const first0223 = store0223.flush();
+        Game.time += 1; Memory.stats.time = 7;
+        const early0223 = store0223.flush();
+        Game.time += 11; Memory.stats.time = 8;
+        const after0223 = store0223.flush();
+        assert(first0223 && !early0223 && after0223 && JSON.parse(RawMemory.segments[store0223.SEGMENT]).time === 8,
+            "0223: the segment is written once per flushTicks");
+
+        store0223.reset();
+        RawMemory.segments = {};
+        for (let id = 0; id < 10; id++) RawMemory.segments[id] = "x";
+        const full0223 = store0223.flush();
+        delete RawMemory.segments[0];
+        assert(!full0223 && store0223.flush() && Object.keys(RawMemory.segments).length === 10,
+            "0223: flush waits when ten segments are already in use");
+
+        store0223.reset();
+        RawMemory.segments = {};
+        Memory.settings.stats = { segment: { maxChars: 200 } };
+        Memory.stats = { cpu: { b: 1 }, market: "x".repeat(500) };
+        const logged0223 = console.log; console.log = () => {};
+        try { store0223.flush(); } finally { console.log = logged0223; }
+        const trimmed0223 = JSON.parse(RawMemory.segments[store0223.SEGMENT]);
+        assert(trimmed0223.cpu.b === 1 && trimmed0223.market === undefined,
+            "0223: oversized stats drop detail to fit the segment");
+        delete Memory.settings.stats;
+
+        Memory.planSegments = {};
+        for (let id = 10; id <= 98; id++) Memory.planSegments["taken" + id] = id;
+        assert(planStore.segmentId("noSegmentLeft") === null,
+            "0223: planStore never allocates the stats segment");
+
+        Memory.planSegments = {};
+        const names0223 = [];
+        for (let i = 0; i < 14; i++) { names0223.push("Wa" + i); Memory.planSegments["Wa" + i] = 30 + i; }
+        Game.myRooms = names0223.map((name) => ({ name }));
+        let active0223 = [];
+        RawMemory.setActiveSegments = (ids) => { active0223 = ids; };
+        RawMemory.segments = {};
+        store0223.flush();
+        planStore.activate();
+        const normal0223 = active0223.length;
+        store0223.reset();
+        RawMemory.segments = {};
+        for (let id = 0; id < 10; id++) RawMemory.segments[id] = "x";
+        store0223.flush();
+        planStore.activate();
+        assert(normal0223 === 10 && active0223.length === 9,
+            "0223: activate leaves a free slot after a deferred flush");
+
+        store0223.reset();
+        RawMemory.segments = {};
+        Memory.settings.stats = { segment: { maxChars: 5 } };
+        Memory.stats = { cpu: { b: 1 } };
+        let stringified0223 = 0;
+        const stringify0223 = JSON.stringify;
+        JSON.stringify = (...args) => { stringified0223++; return stringify0223(...args); };
+        const quiet0223 = console.log; console.log = () => {};
+        let unfit0223, again0223;
+        try {
+            unfit0223 = store0223.flush();
+            const firstPass0223 = stringified0223;
+            Game.time += 1;
+            again0223 = store0223.flush() || stringified0223 !== firstPass0223;
+        } finally { JSON.stringify = stringify0223; console.log = quiet0223; }
+        assert(!unfit0223 && !again0223 && !(store0223.SEGMENT in RawMemory.segments),
+            "0223: a payload that cannot fit waits for the next interval");
+        delete Memory.settings.stats;
+
+        store0223.reset();
+        global.Memory = { settings: { stats: { segment: { enabled: false } } }, rooms: {}, stats: { time: 9 } };
+        RawMemory.segments = { [store0223.SEGMENT]: "{\"time\":1}" };
+        store0223.attach();
+        assert(serialized0223().stats.time === 9 && !store0223.flush() && RawMemory.segments[store0223.SEGMENT] === "",
+            "0223: disabled store keeps stats in Memory and empties the segment");
+    } finally {
+        store0223.reset();
+        global.Memory = saved0223.memory;
+        RawMemory.segments = saved0223.segments;
+        RawMemory.setActiveSegments = saved0223.active;
+        Game.myRooms = saved0223.rooms;
+    }
+}
+// END 0223
+

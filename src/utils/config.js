@@ -1327,6 +1327,9 @@ const defaults = {
         barrierHitsInterval: 60,
         // Memory.stats is rebuilt every N ticks (Grafana samples it once a minute)
         publishInterval: 60,
+        // ROADMAP 0223: Memory.stats stays out of the serialized Memory and is published to
+        // segment 99 every flushTicks (~1 min); enabled:false returns it to Memory
+        segment: { enabled: true, flushTicks: 12, maxChars: 102400 },
         // ROADMAP 0113: the CPU meter folds its accumulators into the published
         // snapshot (Memory.stats.cpu.meter) every N ticks, as per-tick averages
         cpuWindowTicks: 60,
