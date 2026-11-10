@@ -124,11 +124,46 @@ function inRangeOf(creep, list, range) {
     return out;
 }
 
+let spatialTick = -1;
+let spatialLists = new WeakMap();
+// Positions are fixed within a tick, but hits/progress remain live at selection.
+function spatialCandidates(candidates, pos, range) {
+    if (candidates.length < config.get("fixedCpu.builderSpatialMin", 32)) return null;
+    if (spatialTick !== Game.time) {
+        spatialTick = Game.time;
+        spatialLists = new WeakMap();
+    }
+    let grid = spatialLists.get(candidates);
+    const width = 7; // A range-three query intersects at most four cells.
+    if (!grid) {
+        grid = new Map();
+        for (let i = 0; i < candidates.length; i++) {
+            const p = candidates[i].pos;
+            const key = p.roomName + ":" + Math.floor(p.x / width) + ":" + Math.floor(p.y / width);
+            if (!grid.has(key)) grid.set(key, []);
+            grid.get(key).push(i);
+        }
+        spatialLists.set(candidates, grid);
+    }
+    const indices = [];
+    for (let x = Math.floor((pos.x - range) / width); x <= Math.floor((pos.x + range) / width); x++) {
+        for (let y = Math.floor((pos.y - range) / width); y <= Math.floor((pos.y + range) / width); y++) {
+            const cell = grid.get(pos.roomName + ":" + x + ":" + y);
+            if (cell) for (const i of cell) indices.push(i);
+        }
+    }
+    // Original order also preserves the first candidate for unusual NaN ratios.
+    return indices.sort((a, b) => a - b);
+}
+
 function mostCompleteInRange(creep, candidates, range, valueKey, totalKey) {
     const pos = creep.pos;
+    const nearby = spatialCandidates(candidates, pos, range);
     let best = null;
     let bestRatio = -Infinity;
-    for (let i = 0; i < candidates.length; i++) {
+    const count = nearby ? nearby.length : candidates.length;
+    for (let n = 0; n < count; n++) {
+        const i = nearby ? nearby[n] : n;
         const candidate = candidates[i];
         const p = candidate.pos;
         if (
@@ -560,5 +595,6 @@ builder.idleSkip = idleSkip;
 builder.markIdle = markIdle;
 builder.pickEnergyPile = pickEnergyPile;
 builder.markPathFallback = markPathFallback;
+builder.mostCompleteInRange = mostCompleteInRange;
 
 module.exports = builder;

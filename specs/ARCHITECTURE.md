@@ -1,5 +1,25 @@
 # Architecture — estado atual
 
+## Saque automático em duas camadas e rota compartilhada (0220, 0221)
+
+0220 substitui a amostragem uniforme descrita em 0219. `rooms/autoLoot.js` faz um
+**survey** por linha a cada `autoLoot.surveyTicks` (800, ~1h) e um **watch** a cada
+`autoLoot.watchTicks` (15, ~1 min) só para até `autoLoot.maxWatched` (3) potenciais
+alvos, escolhidos por folga sobre o break-even. A linha do roster é
+`[idleSince, sampledAt, owner, breakEven, mother, surveyedAt]`, e
+`Memory.autoLoot.watch` lista as salas em watch. `breakEven` é a energia equivalente
+que paga o custo da missão naquela distância; `estimate()` completo só roda no
+lançamento. `observe()` respeita `autoLoot.observeEvery` (4) e não pede visão nas
+faixas `low`/`critical`. A evidência de inatividade só conta durante o watch; preço
+vencido mantém a sala e a evidência.
+
+0221: `lootRelay.routeFor(loot)` mantém no heap um caminho por missão, usado por
+todos os looters nos dois sentidos e também pelo relay. `lootRelay.step` anda por
+índice com `creep.move`; `headroom` usa passos restantes e a entrega usa o destino do
+plano enquanto houver capacidade. Sem plano, fora dele ou sem progresso no índice por
+`loot.routeStuckTicks`, o looter cai em `routing.travelToRoom`. A busca não depende
+de faixa de bucket, só da reserva `loot.routeMinTickCpu`.
+
 ## Saque automático local (0219)
 
 `rooms/autoLoot.js` mantém no máximo `autoLoot.maxCandidates` (50) candidatas

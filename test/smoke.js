@@ -15429,6 +15429,180 @@ function mineralStore(resources, freeCap) {
     }
 }
 
+// --- BEGIN 0221: shared loot mission round-trip routes --------------------
+{
+    const relay = require(path.join(PROJECT, "src/rooms/lootRelay"));
+    const looter = require(path.join(PROJECT, "src/roles/looter"));
+    const looting = require(path.join(PROJECT, "src/rooms/looting"));
+    const routing = require(path.join(PROJECT, "src/utils/routing"));
+    const drain = require(path.join(PROJECT, "src/rooms/towerDrain"));
+    const safety = require(path.join(PROJECT, "src/utils/transitSafety"));
+    const cfg = require(path.join(PROJECT, "src/utils/config"));
+    const saved = { rooms: Game.rooms, creeps: Game.creeps, cpu: Game.cpu, targets: Memory.lootTargets,
+        settings: Memory.settings, search: PathFinder.search, travel: routing.travelToRoom,
+        findRoute: routing.findRoute, pick: looting.deliveryDestination, transitKey: drain.transitKey,
+        restrictionKey: safety.restrictionKey };
+    const home = "RouteMother0221", target = "RouteTarget0221", middle = "RouteTransit0221";
+    const points = [new RoomPosition(48, 25, target), new RoomPosition(49, 25, target),
+        new RoomPosition(0, 25, middle), new RoomPosition(1, 25, middle), new RoomPosition(2, 25, middle),
+        new RoomPosition(3, 25, middle), new RoomPosition(4, 25, middle), new RoomPosition(5, 25, middle),
+        new RoomPosition(0, 25, home), new RoomPosition(1, 25, home)];
+    let free = 1000, searches = 0, routes = 0, picks = 0, used = 0, broken = false, throws = false;
+    let policy = "initial", restriction = "initial";
+    const travels = [];
+    const store = { id: "store0221", pos: new RoomPosition(2, 25, home),
+        store: { getFreeCapacity: () => free } };
+    const alternate = { id: "alternate0221", pos: new RoomPosition(25, 25, "Alternate0221"),
+        store: { getFreeCapacity: () => 1000 } };
+    let mission = { id: "route0221", room: target, from: home, relay: false };
+    const make = (name, at, energy = 0) => {
+        const actions = [];
+        const cargo = { energy, getUsedCapacity: () => cargo.energy, getFreeCapacity: () => 100 - cargo.energy };
+        const creep = { name, pos: points[at], room: { name: points[at].roomName, find: () => [] }, store: cargo,
+            memory: { role: "looter", lootId: mission.id, targetRoom: target, home },
+            hits: 100, hitsMax: 100, ticksToLive: 1400,
+            move: (dir) => { actions.push("move:" + dir); return OK; },
+            moveTo: (p) => { actions.push("moveTo:" + (p.pos || p).x); return OK; },
+            moveByPath: () => { throw new Error("0221 must walk by index"); },
+            transfer: (dest) => { actions.push("transfer:" + dest.id); return OK; },
+        };
+        Game.creeps[name] = creep;
+        return { creep, actions };
+    };
+    try {
+        Game.time++;
+        Game.creeps = {};
+        Game.rooms = { [home]: { name: home, controller: { my: true }, storage: store, find: () => [] } };
+        Memory.lootTargets = { [mission.id]: mission };
+        Memory.settings = Object.assign({}, saved.settings, { loot: Object.assign({}, saved.settings.loot,
+            { relay: false }) });
+        Game.cpu = { bucket: 10000, tickLimit: 20, getUsed: () => used };
+        REG[store.id] = store; REG[alternate.id] = alternate;
+        PathFinder.search = () => {
+            searches++;
+            if (throws) throw new Error("search failure");
+            return { path: points.slice().reverse(), incomplete: broken };
+        };
+        routing.travelToRoom = (c, room) => { travels.push(c.name + ":" + room); return OK; };
+        routing.findRoute = () => { routes++; return []; };
+        looting.deliveryDestination = () => { picks++; return alternate; };
+        drain.transitKey = () => policy;
+        safety.restrictionKey = () => restriction;
+        const a = make("routeA0221", 4), b = make("routeB0221", 5);
+        looter.run(a.creep); looter.run(b.creep);
+        const plan = relay.routeFor(mission);
+        assert(searches === 1 && relay.routeFor(mission) === plan && a.actions[0] === "move:" + LEFT &&
+            b.actions[0] === "move:" + LEFT,
+            "0221: two looters of one mission share a single path search");
+        assert(a.actions.join() === "move:" + LEFT && b.actions.join() === "move:" + LEFT,
+            "0221: a looter on the plan moves by index without calling moveTo");
+        b.creep.store.energy = 100; b.actions.length = 0;
+        looter.run(b.creep);
+        assert(b.actions.join() === "move:" + RIGHT && a.actions[0] === "move:" + LEFT && searches === 1,
+            "0221: the plan is used in both directions");
+        a.creep.ticksToLive = 60;
+        const short = looter.headroom(a.creep);
+        a.creep.ticksToLive = 100;
+        const enough = looter.headroom(a.creep);
+        assert(!short.mustHeadHome && short.tripTooLong && !enough.tripTooLong && routes === 0,
+            "0221: headroom uses remaining steps without calling findRoute");
+        assert(picks === 0 && b.creep.memory.unloading && b.actions.join() === "move:" + RIGHT,
+            "0221: delivery uses the plan destination while it has capacity");
+        free = 99; b.actions.length = 0;
+        looter.run(b.creep);
+        assert(picks === 1 && travels.includes(b.creep.name + ":" + alternate.pos.roomName),
+            "0221: a full plan destination falls back to deliveryDestination");
+        free = 1000;
+        a.creep.ticksToLive = 1400;
+        const stuck = make("routeStuck0221", 4);
+        looter.run(stuck.creep);
+        const beforeStuck = travels.length;
+        for (let tick = 0; tick < cfg.get("loot.routeStuckTicks"); tick++) { Game.time++; looter.run(stuck.creep); }
+        assert(travels.length === beforeStuck + 1 && travels[travels.length - 1] === stuck.creep.name + ":" + target,
+            "0221: a looter stuck for routeStuckTicks falls back to travelToRoom");
+        stuck.actions.length = 0;
+        for (let tick = 1; tick < cfg.get("loot.routeFallbackTicks"); tick++) { Game.time++; looter.run(stuck.creep); }
+        const duringFallback = travels.length;
+        Game.time++; looter.run(stuck.creep);
+        assert(!stuck.actions.some((x) => x.indexOf("moveTo") === 0) && stuck.actions.join() === "move:" + LEFT &&
+            travels.length === duringFallback,
+            "0221: a stuck walker resumes its shared path after the bounded fallback window");
+        const bounce = make("routeBounce0221", 4);
+        looter.run(bounce.creep);
+        const beforeBounce = travels.length;
+        for (let tick = 0; tick < 2 * cfg.get("loot.routeStuckTicks") + 2 && travels.length === beforeBounce; tick++) {
+            Game.time++; bounce.creep.pos = points[tick % 2 === 0 ? 3 : 4]; looter.run(bounce.creep);
+        }
+        assert(travels.length > beforeBounce, "0221: a looter bouncing across a border falls back to travelToRoom");
+        const off = make("routeOff0221", 4);
+        off.creep.pos = new RoomPosition(4, 28, middle);
+        looter.run(off.creep);
+        assert(off.actions.join() === "moveTo:1" && relay.stepsLeft(plan, off.creep, true) === undefined,
+            "0221: an off-path looter rejoins its closest plan tile");
+        Game.time++; policy = "changed";
+        const nextPlan = relay.routeFor(mission);
+        Game.time++; restriction = "changed";
+        used = 20;
+        const revoked = relay.routeFor(mission);
+        used = 0;
+        const replacement = relay.routeFor(mission);
+        assert(nextPlan && nextPlan !== plan && revoked === null && replacement && replacement !== nextPlan && searches === 3,
+            "0221: a transit policy change invalidates the plan");
+        const bands = [2000, 100].every((bucket, i) => {
+            Game.cpu.bucket = bucket; Game.time++;
+            mission = Object.assign({}, mission, { id: "band0221-" + i }); Memory.lootTargets[mission.id] = mission;
+            const c = make("bandWalker0221-" + i, 4);
+            const before = searches;
+            looter.run(c.creep);
+            return c.actions.join() === "move:" + LEFT && searches === before + 1;
+        });
+        assert(bands, "0221: a mission keeps walking in the low and critical bands");
+        Game.time++; mission = Object.assign({}, mission, { id: "noPlan0221" }); Memory.lootTargets[mission.id] = mission;
+        broken = true;
+        const noPlan = make("noPlanWalker0221", 4);
+        const beforeFail = searches;
+        looter.run(noPlan.creep);
+        Game.time++; looter.run(noPlan.creep);
+        assert(travels.includes(noPlan.creep.name + ":" + target) && searches === beforeFail + 1 && !noPlan.actions.length,
+            "0221: no plan falls back to travelToRoom");
+        broken = false;
+        Game.time++; mission = Object.assign({}, mission, { id: "cpuReserve0221" }); Memory.lootTargets[mission.id] = mission;
+        used = 20; const beforeReserve = searches;
+        const deferred = relay.routeFor(mission);
+        used = 0; const resumed = relay.routeFor(mission);
+        assert(!deferred && resumed && searches === beforeReserve + 1,
+            "0221: shared route search preserves routeMinTickCpu without a bucket gate");
+        Game.time += 101;
+        assert(relay.routeFor(mission) === resumed && searches === beforeReserve + 1,
+            "0221: an idle live mission keeps its plan until relayRepathTicks");
+        const badMove = make("badMove0221", 4);
+        badMove.creep.move = () => ERR_NO_PATH;
+        looter.run(badMove.creep);
+        assert(travels.includes(badMove.creep.name + ":" + target),
+            "0221: a rejected indexed move falls back to travelToRoom");
+        const completed = mission;
+        Game.time++; mission = Object.assign({}, mission, { id: "throws0221" }); Memory.lootTargets[mission.id] = mission;
+        throws = true;
+        const failedSearch = relay.routeFor(mission);
+        const beforeRetry = searches;
+        Game.time++; relay.routeFor(mission);
+        assert(!failedSearch && searches === beforeRetry,
+            "0221: a thrown path search uses the same bounded retry backoff");
+        throws = false;
+        Game.time++; delete Memory.lootTargets[completed.id];
+        assert(relay.routeFor(completed) === null && !/"path"|"index"/.test(JSON.stringify(Memory.lootTargets)),
+            "0221: mission completion discards the heap plan and Memory holds no derived route");
+    } finally {
+        Game.rooms = saved.rooms; Game.creeps = saved.creeps; Game.cpu = saved.cpu;
+        Memory.lootTargets = saved.targets; Memory.settings = saved.settings;
+        PathFinder.search = saved.search; routing.travelToRoom = saved.travel; routing.findRoute = saved.findRoute;
+        looting.deliveryDestination = saved.pick; drain.transitKey = saved.transitKey;
+        safety.restrictionKey = saved.restrictionKey;
+        delete REG[store.id]; delete REG[alternate.id]; Game.time++;
+    }
+}
+// --- END 0221 ------------------------------------------------------------
+
 // --- ROADMAP 0052: notifyWhenAttacked(false) for routine-exposure roles --
 {
     const scoutMod = require(path.join(PROJECT, "src/roles/scout"));
@@ -20185,7 +20359,7 @@ require("./simulationLabCases")(PROJECT, assert);
     }
 }
 
-// ROADMAP 0219: automatic loot evidence, economics and shared mission lifecycle.
+// ROADMAP 0219 / 0220: automatic loot tiers, economics and shared mission lifecycle.
 {
     // Earlier market rehydration tests replace its module; use that same instance.
     delete require.cache[require.resolve(path.join(PROJECT, "src/rooms/autoLoot"))];
@@ -20240,9 +20414,10 @@ require("./simulationLabCases")(PROJECT, assert);
     };
     const due = (name = target) => {
         const roster = Memory.autoLoot.candidates;
-        roster[name] = [Game.time - 3660, Game.time - 60, Memory.rooms[name].owner];
+        roster[name] = [Game.time - 3660, Game.time - 15, Memory.rooms[name].owner, 1, home, Game.time];
+        Memory.autoLoot.watch = (Memory.autoLoot.watch || []).filter((room) => room !== name).concat(name);
     };
-    const advance = (ticks = 60) => { Game.time += ticks; auto.tick(); };
+    const advance = (ticks = 15) => { Game.time += ticks; auto.tick(); };
     const decision = (name = target) => auto.status(name)[0].decision;
     const quiet = (fn) => { const log = console.log; console.log = () => {}; try { return fn(); } finally { console.log = log; } };
     try {
@@ -20263,27 +20438,28 @@ require("./simulationLabCases")(PROJECT, assert);
         assert(Object.keys(Memory.autoLoot.candidates).join() === target && decision() === "waiting-idle",
             "0219: discovery admits only already scouted foreign non-allied owned rooms");
         const scans = finds[FIND_HOSTILE_CREEPS];
-        advance(59);
-        assert(finds[FIND_HOSTILE_CREEPS] === scans && Memory.autoLoot.candidates[target][1] === Game.time - 59,
-            "0219: no candidate is sampled again before 60 ticks");
+        advance(14);
+        assert(finds[FIND_HOSTILE_CREEPS] === scans && Memory.autoLoot.candidates[target][1] === Game.time - 14,
+            "0220: visible watch samples never advance before watchTicks");
         f.data.creeps = [{ owner: { username: "Idle219" } }]; advance(1);
         assert(Memory.autoLoot.candidates[target][0] === null && decision() === "active",
             "0219: a creep belonging to the owner resets idle evidence");
-        f.data.creeps = [{ owner: { username: "Unrelated219" } }]; advance();
+        f.data.creeps = [{ owner: { username: "Unrelated219" } }]; advance(800);
         assert(Memory.autoLoot.candidates[target][0] === Game.time,
             "0219: a visiting creep of another owner does not reset inactivity");
         f.data.spawns = [{ structureType: STRUCTURE_SPAWN, owner: { username: "Idle219" }, spawning: { name: "new219" } }];
         advance();
         assert(Memory.autoLoot.candidates[target][0] === null && decision() === "active",
             "0219: a spawn producing an owner creep resets idle evidence even without owner creeps");
-        f.data.spawns = []; advance(); const oldSince = Memory.autoLoot.candidates[target][0];
+        f.data.spawns = []; advance(800); const oldSince = Memory.autoLoot.candidates[target][0];
         f.room.controller.owner.username = "NewOwner219"; Memory.rooms[target].owner = "NewOwner219"; advance();
-        assert(Memory.autoLoot.candidates[target][0] > oldSince && Memory.autoLoot.candidates[target][2] === "NewOwner219",
+        assert(oldSince !== null && Memory.autoLoot.candidates[target][0] === null &&
+            !Memory.autoLoot.watch.includes(target) && Memory.autoLoot.candidates[target][2] === "NewOwner219",
             "0219: an ownership change cannot inherit another player's inactivity");
 
         f = fresh(); quiet(() => {
             auto.tick();
-            for (let n = 0; n < 60; n++) advance();
+            for (let n = 0; n < 240; n++) advance();
         });
         assert(!Object.keys(Memory.lootTargets).length && decision() === "waiting-idle",
             "0219: exactly 3600 idle ticks do not authorize an automatic mission");
@@ -20303,7 +20479,7 @@ require("./simulationLabCases")(PROJECT, assert);
             "0219: resumed owner activity cancels only its automatic mission and resets evidence");
 
         f = fresh(); due(); delete Game.rooms[target]; auto.tick();
-        assert(!starts && Memory.autoLoot.candidates[target][1] === Game.time - 60,
+        assert(!starts && Memory.autoLoot.candidates[target][1] === Game.time - 15,
             "0219: no vision never advances a sample or authorizes a mission");
         Game.rooms[target] = f.room; quiet(() => advance(121));
         assert(!starts && Memory.autoLoot.candidates[target][0] === Game.time,
@@ -20397,7 +20573,7 @@ require("./simulationLabCases")(PROJECT, assert);
         assert(!starts && decision() === "nonpositive-roi" && auto.status(target)[0].roi < 0,
             "0219: configured CPU cost can turn profitable loot negative and prevent mission creation");
         f = fresh(); prices.Z.currentBuy = 0; due(); quiet(() => auto.tick());
-        assert(!starts && decision() === "nonpositive-roi",
+        assert(!starts && decision() === "below-break-even",
             "0219: valuable-looking loot without a sell bid cannot fund a mission");
         for (const lowBand of ["critical", "low"]) {
             fresh(); band = lowBand; due(); auto.tick();
@@ -20433,16 +20609,19 @@ require("./simulationLabCases")(PROJECT, assert);
 
         f = fresh(); Memory.settings.autoLoot.maxCandidates = 2; addRoom("E82S80"); addRoom("E83S80"); auto.tick();
         assert(Object.keys(Memory.autoLoot.candidates).length === 2 &&
-            Object.values(Memory.autoLoot.candidates).every((row) => Array.isArray(row) && row.length === 3),
-            "0219: persisted candidates are bounded and contain only idle tick, sample tick and owner");
+            Object.values(Memory.autoLoot.candidates).every((row) => Array.isArray(row) && row.length === 6),
+            "0220: persisted candidates are bounded six-field rows");
         Memory.settings.autoLoot.maxCandidates = 1; advance();
+        assert(Object.keys(Memory.autoLoot.candidates).length === 2,
+            "0220: the roster is rebuilt once per surveyTicks, not per watchTicks");
+        advance(800);
         assert(Object.keys(Memory.autoLoot.candidates).length === 1,
             "0219: lowering maxCandidates prunes the existing roster");
         delete Game.rooms[target]; delete Memory.rooms.E82S80; delete Memory.rooms.E83S80;
         Memory.rooms[target].lastVisit = Game.time - 8000; advance(8000);
         assert(!Memory.autoLoot.candidates[target], "0219: candidates without fresh observations expire and are not reinserted from stale intel");
 
-        f = fresh(); auto.tick(); delete Game.rooms[target]; Game.time += 59;
+        f = fresh(); auto.tick(); delete Game.rooms[target]; Game.time += 14;
         let observations = [];
         const obsA = { id: "obs219a", room: { name: home }, observeRoom(name) { observations.push(name); return OK; } };
         const obsB = { id: "obs219b", room: { name: "E79S80" }, observeRoom(name) { observations.push(name); return OK; } };
@@ -20458,6 +20637,146 @@ require("./simulationLabCases")(PROJECT, assert);
             "0219: explicit console observation keeps priority over automatic loot candidates");
         delete Memory.observeRequests.E85S80; Game.time++; Game.map.getRoomLinearDistance = () => 100;
         assert(!auto.observe([obsA]), "0219: out-of-range candidates do not consume an observer action");
+
+        // BEGIN 0220: two-tier observation and precomputed break-even acceptance.
+        Game.map.getRoomLinearDistance = () => 1;
+        f = fresh(); f.data.piles = [{ resourceType: RESOURCE_ENERGY, amount: 29 }]; auto.tick();
+        const surveyAt = Game.time, surveyScans = finds[FIND_HOSTILE_CREEPS];
+        advance(60); advance(739);
+        const notResampled = finds[FIND_HOSTILE_CREEPS] === surveyScans;
+        delete Game.rooms[target]; observations = [];
+        const surveyRequested = auto.observe([obsA]);
+        Game.rooms[target] = f.room; advance(1);
+        assert(notResampled && surveyRequested && observations.join() === target &&
+            Memory.autoLoot.candidates[target][5] === surveyAt + 800 &&
+            finds[FIND_HOSTILE_CREEPS] === surveyScans + 1,
+            "0220: a roster room is observed once per surveyTicks, not per sampleTicks");
+
+        f = fresh();
+        addRoom("E82S80").data.piles[0].amount = 20000;
+        addRoom("E83S80").data.piles[0].amount = 30000;
+        addRoom("E84S80").data.piles[0].amount = 40000;
+        const activeTarget = addRoom("E85S80");
+        activeTarget.data.piles[0].amount = 50000;
+        activeTarget.data.creeps = [{ owner: { username: "Idle219" } }];
+        addRoom("E86S80").data.piles[0].amount = 1;
+        auto.tick();
+        assert(Memory.autoLoot.watch.join() === "E84S80,E83S80,E82S80" &&
+            Memory.autoLoot.candidates[target][0] === null && Memory.autoLoot.candidates.E85S80[0] === null,
+            "0220: only potential targets enter the watch, capped at maxWatched by surplus");
+
+        f = fresh(); auto.tick(); const watchAt = Game.time;
+        delete Game.rooms[target]; observations = []; Game.time = watchAt + 13;
+        const tooSoon = auto.observe([obsA]);
+        Game.time++; const firstWatch = auto.observe([obsA]);
+        Game.rooms[target] = f.room; advance(1); delete Game.rooms[target];
+        Game.time = watchAt + 28; const nextTooSoon = auto.observe([obsA]);
+        Game.time++; const nextWatch = auto.observe([obsA]);
+        assert(!tooSoon && firstWatch && !nextTooSoon && nextWatch && observations.length === 2,
+            "0220: a watched room is observed once per watchTicks");
+
+        f = fresh(); bodyUnits = 1;
+        prices.energy = { currentBuy: 1, currentSell: 1, fairPrice: 1 };
+        auto.tick(); const nearThreshold = Memory.autoLoot.candidates[target][3];
+        hops = 2; advance(800);
+        const farThreshold = Memory.autoLoot.candidates[target][3];
+        assert(Number.isFinite(nearThreshold) && farThreshold > nearThreshold &&
+            farThreshold === auto.breakEven(target, home) && Memory.autoLoot.candidates[target][4] === home,
+            "0220: breakEven is stored on the row and grows with the trip distance");
+        const farEconomics = auto.estimate({ name: target }, home);
+        // The break-even threshold pays for all additional energy-hauling lives too.
+        f.data.piles = [{ resourceType: RESOURCE_ENERGY, amount: farThreshold }]; Game.time++;
+        const thresholdEconomics = auto.estimate(f.room, home);
+        assert(thresholdEconomics.roi >= 0 && thresholdEconomics.looters > 3 && farEconomics.capacity === 50,
+            "0220: breakEven funds the complete transport load including additional looter lives");
+
+        const realEstimate = auto.estimate;
+        let estimates = 0;
+        auto.estimate = (...args) => { estimates++; return realEstimate(...args); };
+        try {
+            f = fresh(); auto.tick(); due();
+            f.data.piles = [{ resourceType: RESOURCE_ENERGY, amount: 29 }]; Game.time++;
+            auto.tick();
+            assert(!Memory.autoLoot.watch.includes(target) && !starts && estimates === 0 && decision() === "below-break-even",
+                "0220: a watched room below breakEven leaves the watch without calling estimate");
+            f = fresh(); auto.tick(); due();
+            const idleBeforeStale = Memory.autoLoot.candidates[target][0];
+            priceTick = Game.time - 100000; advance();
+            assert(Memory.autoLoot.watch.includes(target) && Memory.autoLoot.candidates[target][0] === idleBeforeStale &&
+                Number.isFinite(idleBeforeStale) && decision() === "no-prices",
+                "0220: stale prices keep the watch and its idle evidence");
+            priceTick = null;
+            f = fresh(); auto.tick(); due();
+            Memory.rooms[target].my = true; delete Game.rooms[target]; Game.time++;
+            quiet(() => auto.tick());
+            assert(!Memory.autoLoot.watch.includes(target),
+                "0220: a watched room that stops qualifying frees its slot without vision");
+            delete Memory.rooms[target].my;
+            f = fresh(); due();
+            f.data.piles.push({ resourceType: "unpriced", amount: 10000000 });
+            quiet(() => auto.tick()); quiet(() => advance());
+            assert(estimates === 1 && !starts && !Memory.autoLoot.watch.includes(target) &&
+                decision() === "nonpositive-roi" && auto.status(target)[0].roi < 0,
+                "0220: estimate runs once at launch and a nonpositive ROI leaves the watch");
+            f = fresh(); due(); quiet(() => auto.tick()); quiet(() => advance());
+            assert(estimates === 2 && starts === 1 && !Memory.autoLoot.watch.includes(target),
+                "0220: a successful launch confirms ROI once and removes the target from watch");
+        } finally { auto.estimate = realEstimate; }
+
+        let blockedBands = true;
+        for (const lowBand of ["low", "critical"]) {
+            f = fresh(); due(); quiet(() => auto.tick());
+            const running = Object.values(Memory.lootTargets)[0];
+            band = lowBand; quiet(() => advance());
+            assert(running && Memory.lootTargets[running.id] && starts === 1,
+                "0220: a running automatic mission continues in CPU band " + lowBand);
+            delete Game.rooms[target];
+            addRoom("E82S80"); delete Game.rooms.E82S80; auto.tick();
+            observations = [];
+            blockedBands = blockedBands && !auto.observe([obsA]) && observations.length === 0;
+        }
+        assert(blockedBands, "0220: no autoLoot observation in low or critical bands");
+
+        f = fresh(); addRoom("E82S80"); addRoom("E83S80");
+        auto.tick();
+        for (const name of [target, "E82S80", "E83S80"]) {
+            delete Game.rooms[name]; Memory.autoLoot.candidates[name][1] = Game.time - 15;
+        }
+        observations = []; const firstObserve = auto.observe([obsA]);
+        const freeTicks = [];
+        for (let n = 1; n < 4; n++) { Game.time++; freeTicks.push(!auto.observe([obsA])); }
+        Game.time++; const secondObserve = auto.observe([obsA]);
+        assert(firstObserve && secondObserve && freeTicks.every(Boolean) && observations.length === 2,
+            "0220: observations respect observeEvery and leave free ticks for other scans");
+
+        f = fresh();
+        Memory.autoLoot.candidates[target] = [Game.time - 5000, Game.time - 60, "Idle219"];
+        auto.tick(); const migrated = Memory.autoLoot.candidates[target];
+        assert(migrated.length === 6 && migrated[5] === Game.time && Number.isFinite(migrated[3]) &&
+            migrated[0] === Game.time && Memory.autoLoot.watch.includes(target) && !starts,
+            "0220: a legacy 3-field row is treated as not surveyed");
+        auto.publishStats(); const diagnostics = quiet(() => global.autoLootStatus(target))[0];
+        assert(diagnostics.watched && diagnostics.breakEven === migrated[3] && Memory.stats.autoLoot.watched === 1 &&
+            Memory.stats.autoLoot.breakEven[target] === migrated[3],
+            "0220: status and published stats expose watched targets and stored breakEven");
+        const previousThreshold = migrated[3]; priceTick = Game.time - 3601; advance(800);
+        assert(migrated[3] === previousThreshold && migrated[4] === home && !Memory.autoLoot.watch.includes(target),
+            "0220: a survey without fresh prices preserves the previous breakEven without entering watch");
+        f = fresh(); priceTick = Game.time - 3601; auto.tick();
+        assert(Memory.autoLoot.candidates[target][3] === null && !Memory.autoLoot.watch.length,
+            "0220: a survey without prices or a previous breakEven never enters watch");
+
+        f = fresh(); addRoom("E82S80"); auto.tick();
+        Memory.autoLoot.watch = [target];
+        Memory.autoLoot.candidates[target][1] = Game.time - 15;
+        Memory.autoLoot.candidates.E82S80[5] = Game.time - 1000;
+        delete Game.rooms[target]; delete Game.rooms.E82S80; observations = [];
+        assert(auto.observe([obsA]) && observations[0] === target,
+            "0220: an overdue watch takes observer priority over an overdue survey");
+        Memory.settings.autoLoot.maxWatched = 0; auto.tick();
+        assert(!Memory.autoLoot.watch.length && Memory.autoLoot.candidates[target][0] === null,
+            "0220: lowering maxWatched immediately limits persisted watches and clears their idle evidence");
+        // END 0220.
     } finally {
         Memory.rooms = saved.rooms; Memory.settings = saved.settings; Memory.autoLoot = saved.auto;
         Memory.lootTargets = saved.loot; Memory.lootTarget = saved.legacy; Memory.opponents = saved.opponents;
@@ -20690,3 +21009,167 @@ require("./simulationLabCases")(PROJECT, assert);
     Game.rooms = oldGameRooms; Game.creeps = oldCreeps; Memory.settings.drain = originalDrain;
     Memory.settings.loot = savedLoot;
 }
+
+// BEGIN 0222: fixed CPU cuts. Keep this unit separate from loot feature tests.
+{
+    const saved0222 = { game: global.Game, memory: Memory };
+    const load0222 = (name) => require(path.join(PROJECT, "src", name));
+    try {
+        global.Game = { ...saved0222.game, time: 222000000, creeps: {}, rooms: {}, myRooms: [], market: { orders: {} } };
+        const Game = global.Game;
+        global.Memory = { settings: { fixedCpu: { swingObservationKeep: 2, experimentClosedKeep: 5,
+            haulerLootReusePath: 37, builderSpatialMin: 1 }, stockPolicy: { enabled: false },
+            experiments: { autoStart: [] }, highway: { observerRange: 1 } }, rooms: {} };
+
+        // Existing terminal retention already protects live dependencies. Do not add
+        // a count cap that would break accounting just to remove a protected record.
+        const history = load0222("utils/terminalHistory");
+        const operations = { live: { id: "live", state: "waiting", parentId: "parent" },
+            parent: { id: "parent", state: "completed" }, old: { id: "old", state: "completed", updatedTick: 1 } };
+        Memory.terminalOps = { operations };
+        history.prune(Memory.terminalOps);
+        assert(!operations.old && operations.live && operations.parent,
+            "0222: closed terminal operations are capped by config");
+
+        const swing = load0222("utils/swingTrade");
+        Memory.swing = { observations: {
+            old: { tick: 1, reason: "no-good-price" },
+            middle: { tick: 2, reason: "no-good-price" },
+            newest: { tick: 3, reason: "eligible", cost: 10, opId: "bound" },
+            fuel: { tick: 1, reason: "eligible", cost: 10, room: "E0S0", kind: "buy" },
+        } };
+        const fuelQuote = Memory.swing.observations.fuel;
+        swing.tick(); // stockPolicy disabled: retain safely even without a new scan.
+        const swingCapped = !Memory.swing.observations.old && Memory.swing.observations.middle &&
+            Memory.swing.observations.newest && Memory.swing.observations.fuel === fuelQuote;
+        const experiments = load0222("utils/experiments");
+        Memory.experiments = { running: {}, done: { pilot: { tick: 123 } }, closed: [] };
+        for (let i = 0; i < 10; i++) Memory.experiments.closed.push({ id: "exp" + i, state: "closed",
+            name: "pilot" + i, reason: "deadline", closedTick: i });
+        const statusBefore = experiments.status(), statsBefore = JSON.stringify(experiments.stats());
+        experiments.reconcile();
+        assert(swingCapped && Memory.experiments.closed.length === 5,
+            "0222: swing observations and closed experiments are capped by config");
+        assert(experiments.status() === statusBefore && JSON.stringify(experiments.stats()) === statsBefore &&
+            Memory.experiments.done.pilot.tick === 123,
+            "0222: experiment retention preserves published stats, last five diagnostics and done ledger");
+        Memory.settings.fixedCpu.experimentClosedKeep = 8;
+        for (let i = 10; i < 15; i++) Memory.experiments.closed.push({ id: "exp" + i });
+        experiments.reconcile();
+        assert(Memory.experiments.closed.length === 8 && Memory.experiments.closed[0].id === "exp7",
+            "0222: changing the closed experiment cap keeps the newest records");
+
+        const builder0222 = load0222("roles/builder");
+        const candidates = [];
+        let candidatePositionReads = 0;
+        for (let i = 0; i < 100; i++) candidates.push({ id: "candidate" + i,
+            pos: { x: i % 10 * 4, y: Math.floor(i / 10) * 4, roomName: "E0S0" }, hits: i % 7, hitsMax: 10 });
+        const instrumented = candidates.map((s) => ({ ...s, get pos() { candidatePositionReads++; return s.pos; } }));
+        for (let x = 0; x < 40; x++) builder0222.mostCompleteInRange(
+            { pos: { x, y: x % 19, roomName: "E0S0" } }, instrumented, 3, "hits", "hitsMax");
+        assert(candidatePositionReads < 1000,
+            "0222: forty builder queries read fewer than 1000 positions instead of scanning 4000 candidates (got " + candidatePositionReads + ")");
+        const linear = (pos, list) => {
+            let best = null, ratio = -Infinity;
+            for (const s of list) {
+                if (s.pos.roomName !== pos.roomName || Math.abs(s.pos.x - pos.x) > 3 || Math.abs(s.pos.y - pos.y) > 3) continue;
+                const next = s.hits / s.hitsMax;
+                if (!best || next > ratio) { best = s; ratio = next; }
+            }
+            return best;
+        };
+        let equivalent = true;
+        for (let x = 0; x < 40; x++) {
+            const pos = { x, y: x % 19, roomName: "E0S0" };
+            equivalent = equivalent && builder0222.mostCompleteInRange({ pos }, candidates, 3, "hits", "hitsMax") === linear(pos, candidates);
+        }
+        const near = { x: 4, y: 4, roomName: "E0S0" };
+        candidates[11].hits = 100;
+        equivalent = equivalent && builder0222.mostCompleteInRange({ pos: near }, candidates, 3, "hits", "hitsMax") === candidates[11];
+        candidates[11].pos = { ...near, x: 39 };
+        Game.time++;
+        equivalent = equivalent && builder0222.mostCompleteInRange({ pos: near }, candidates, 3, "hits", "hitsMax") === linear(near, candidates);
+        assert(equivalent, "0222: builder spatial cache preserves exact choices, live ratios and next tick positions");
+        const tied = [{ pos: { x: 8, y: 8, roomName: "E0S0" }, hits: 1, hitsMax: 1 },
+            { pos: { x: 5, y: 5, roomName: "E0S0" }, hits: 1, hitsMax: 1 }];
+        assert(builder0222.mostCompleteInRange({ pos: { ...near, x: 6, y: 6 } }, tied, 3, "hits", "hitsMax") === tied[0],
+            "0222: spatial buckets preserve original tie order across cells");
+        const spawning0222 = load0222("rooms/spawning");
+        let bodyReads = 0;
+        const body = [{ get type() { bodyReads++; return WORK; }, hits: 100 }, { type: MOVE, hits: 100 }];
+        const renewalFirst = spawning0222.renewalBodyCost(body);
+        body[0].hits = 0;
+        assert(renewalFirst === 150 && spawning0222.renewalBodyCost(body) === 150 && bodyReads === 1 &&
+            spawning0222.renewalBodyCost([{ type: CARRY }]) === 50,
+            "0222: spawn pre caches immutable body costs without confusing damage or replacement bodies");
+
+        const observer0222 = load0222("structures/observer");
+        let observed0222;
+        const obs = ["E0S0", "E1S0"].map((name, i) => ({ room: { name },
+            observeRoom(target) { observed0222 = [target, i]; } }));
+        const expectedObservation = (observers, range, highway) => {
+            const seen = new Set();
+            let best = null, bestScore = -Infinity;
+            for (let i = 0; i < observers.length; i++) {
+                const [ox, oy] = observer0222.roomNameToXY(observers[i].room.name);
+                for (let dx = -range; dx <= range; dx++) for (let dy = -range; dy <= range; dy++) {
+                    const name = observer0222.xyToRoomName(ox + dx, oy + dy);
+                    if (seen.has(name)) continue;
+                    seen.add(name);
+                    if (highway && !load0222("utils/routing").isHighwayRoom(name)) continue;
+                    const mem = Memory.rooms[name];
+                    if (!mem || !mem.lastVisit) return [name, i];
+                    const score = (Game.time - mem.lastVisit) * (highway ? 1 : 1 + (mem.enemies || 0));
+                    if (score > bestScore) { bestScore = score; best = [name, i]; }
+                }
+            }
+            return best;
+        };
+        for (let x = -12; x <= 12; x++) for (let y = -12; y <= 12; y++) {
+            Memory.rooms[observer0222.xyToRoomName(x, y)] = { lastVisit: Game.time - 50, enemies: 0 };
+        }
+        let observerSame = true;
+        for (let n = 0; n < 4; n++) {
+            if (n === 1) Memory.rooms.E2S2.enemies = 5;
+            if (n === 2) delete Memory.rooms.W1N1;
+            const observers = n === 3 ? obs.slice().reverse().map((o) => ({ room: o.room,
+                observeRoom(target) { observed0222 = [target, observers.indexOf(this)]; } })) : obs;
+            observer0222.explorePriority(observers);
+            observerSame = observerSame && JSON.stringify(observed0222) === JSON.stringify(expectedObservation(observers, OBSERVER_RANGE, false));
+            observer0222.highwayScan(observers);
+            observerSame = observerSame && JSON.stringify(observed0222) === JSON.stringify(expectedObservation(observers, 1, true));
+            Game.time++;
+        }
+        assert(observerSame, "0222: observer geometry cache preserves live priorities, unseen rooms, overlaps and observer order");
+        Memory.settings.highway.observerRange = 2;
+        observer0222.highwayScan(obs);
+        assert(JSON.stringify(observed0222) === JSON.stringify(expectedObservation(obs, 2, true)),
+            "0222: observer coverage invalidates when its configured range changes");
+
+        const hauler0222 = load0222("roles/hauler");
+        const moves = [];
+        const store0222 = (values, free) => Object.assign({ getFreeCapacity: () => free,
+            getUsedCapacity: () => Object.values(values).reduce((n, q) => n + q, 0) }, values);
+        const storage = { id: "storage0222", store: store0222({}, 1000) };
+        const from = { id: "from0222", amount: 10, store: { U: 10 } };
+        const room0222 = { name: "E0S0", storage };
+        Game.getObjectById = (id) => id === from.id ? from : id === storage.id ? storage : null;
+        const creep0222 = (values, free, dropped) => ({ room: room0222, store: store0222(values, free),
+            memory: { lootJob: { fromId: from.id, toId: storage.id, dropped } }, pos: { inRangeTo: () => false },
+            pickup: () => ERR_NOT_IN_RANGE, withdraw: () => ERR_NOT_IN_RANGE, transfer: () => ERR_NOT_IN_RANGE,
+            moveTo: (target, options) => moves.push([target, options]) });
+        hauler0222.runLootJob(creep0222({}, 100, true));
+        hauler0222.runLootJob(creep0222({}, 100, false));
+        hauler0222.runLootJob(creep0222({ U: 10 }, 0, false));
+        storage.store = store0222({}, 0);
+        hauler0222.runLootJob(creep0222({ U: 10 }, 0, false));
+        assert(moves.length === 4 && moves.every(([, options]) => options.reusePath === 37 && options.range === 1) &&
+            moves[0][0] === from && moves[1][0] === from && moves[2][0] === storage && moves[3][0] === storage,
+            "0222: runLootJob passes reusePath to moveTo");
+    } finally {
+        global.Game = saved0222.game;
+        global.Memory = saved0222.memory;
+    }
+}
+// END 0222
+

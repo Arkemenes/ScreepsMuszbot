@@ -106,8 +106,7 @@ function close(exp, state, reason) {
     exp.metricsEnd = collect(exp);
     delete mem.running[exp.id];
     mem.closed.push(exp);
-    const keep = Math.max(0, Number(config.get("experiments.keepClosed", 10)));
-    while (mem.closed.length > keep) mem.closed.shift();
+    pruneClosed(mem);
     invalidateFor(exp);
     // an end the user chose or the plan reached: autoStart does not run this name again
     if (state === "closed" || reason === "manual-edit" || reason === "manual-setting") {
@@ -116,6 +115,16 @@ function close(exp, state, reason) {
     }
     console.log("[experiment] " + exp.id + " (" + exp.name + ", " + exp.room + " " + exp.setting + ") " + state + ": " + reason);
     return true;
+}
+
+// Only status() (last five) and stats() (last one) consume closed records.
+// Keep their exact inputs; running records and the auto-start done ledger are separate.
+function pruneClosed(mem) {
+    const configured = Number(config.get("experiments.keepClosed", 10));
+    const cap = Number(config.get("fixedCpu.experimentClosedKeep", 5));
+    if (!Number.isFinite(configured) || !Number.isFinite(cap)) return;
+    const keep = Math.min(Math.max(0, Math.floor(configured)), Math.max(5, Math.floor(cap)));
+    if (mem.closed.length > keep) mem.closed.splice(0, mem.closed.length - keep);
 }
 
 function applyOverlay(exp) {
@@ -222,6 +231,7 @@ function reconcile() {
     const boot = !booted;
     booted = true;
     const mem = Memory.experiments;
+    if (mem && Array.isArray(mem.closed)) pruneClosed(mem);
     const running = mem && mem.running ? Object.values(mem.running) : [];
     for (const exp of running) {
         const end = endReason(exp, boot);

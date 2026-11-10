@@ -160,7 +160,27 @@ function protectExpired(op) {
 }
 let lastScan = null;
 const impl = { quote, observe, internalSource };
+// terminalFuel.plan consumes eligible, unbound positive-cost quotes. Protect
+// them even when stale: a later quoteMaxAge setting may make them usable again.
+function pruneObservations(mem) {
+    if (!mem || !mem.observations) return;
+    const limit = Number(config.get("fixedCpu.swingObservationKeep", 20));
+    if (!Number.isFinite(limit) || limit < 0) return;
+    const observations = mem.observations;
+    const keys = Object.keys(observations);
+    if (keys.length <= limit) return;
+    const diagnostic = keys.filter((key) => {
+        const q = observations[key];
+        return !q || !(q.reason === "eligible" && q.cost > 0 && !q.opId);
+    });
+    if (diagnostic.length <= limit) return;
+    diagnostic.sort((a, b) => (observations[b].tick || 0) - (observations[a].tick || 0));
+    for (const key of diagnostic.slice(Math.floor(limit))) delete observations[key];
+}
+// Once per loaded history: between scans nothing adds observations.
+let prunedHistory;
 function tick() {
+    if (prunedHistory !== Memory.swing) { prunedHistory = Memory.swing; pruneObservations(Memory.swing); }
     if (!config.get("stockPolicy.enabled", true) || !config.get("swing.enabled", true)) return;
     expire();
     const historyReady = market.historyReady();
@@ -233,6 +253,7 @@ function tick() {
             if (!test) ops.sellLot(room.name, r, sold + qty, q.limit, true, true, Object.assign({}, saleOptions, { fixedListing: true }));
         });
     });
+    pruneObservations(mem);
     Object.keys(lapTotals).forEach((k) => require("./cpuMeter").record("spans", "swing.scan." + k, lapTotals[k]));
 }
 function status(roomName) {

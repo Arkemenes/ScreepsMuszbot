@@ -14,6 +14,7 @@ const looting = require("../rooms/looting");
 const towerDrain = require("../rooms/towerDrain");
 const lootRelay = require("../rooms/lootRelay");
 const handoff = require("../utils/handoff");
+const transitSafety = require("../utils/transitSafety");
 
 // Heap: tick a relay giver started waiting at its handoff point.
 const relayWaits = new Map();
@@ -26,7 +27,9 @@ const deliveries = new Map();
 function deliveryDestination(creep, resource) {
     const ttl = config.get("loot.deliveryCacheTicks", 20);
     const loot = towerDrain.travelMissionFor(creep);
-    const policyKey = towerDrain.transitKey(loot && loot.drain && loot.drain.drainedRooms);
+    const planDest = routeDestination(creep, loot, resource);
+    if (planDest) return planDest;
+    const policyKey = towerDrain.transitKey(loot && loot.drain && loot.drain.drainedRooms) + transitSafety.restrictionKey();
     const memo = deliveries.get(creep.name);
     if (memo && memo.resource === resource && memo.policyKey === policyKey &&
         Game.time >= memo.tick && Game.time - memo.tick < ttl) {
@@ -45,7 +48,19 @@ function deliveryDestination(creep, resource) {
     return dest;
 }
 
+function routeDestination(creep, loot, resource) {
+    const plan = lootRelay.routeFor(loot);
+    const dest = plan && Game.getObjectById(plan.destId);
+    return dest && dest.store && dest.store.getFreeCapacity(resource) >= Math.max(1, creep.store.getUsedCapacity())
+        ? dest : null;
+}
+
 function travel(creep, roomName) {
+    const loot = towerDrain.travelMissionFor(creep);
+    const plan = lootRelay.routeFor(loot);
+    const end = plan && plan.path[plan.path.length - 1];
+    if (plan && (roomName === loot.room || roomName === end.roomName) &&
+        lootRelay.step(creep, plan, roomName === loot.room) !== null) return;
     routing.travelToRoom(creep, roomName, Object.assign({ range: 20, reusePath: 20, blockHostiles: false },
         towerDrain.travelOptions(towerDrain.travelMissionFor(creep))));
 }
@@ -89,7 +104,16 @@ function headroom(creep) {
     const ttl = creep.ticksToLive;
     const cargo = cargoResource(creep);
     const loot = towerDrain.travelMissionFor(creep);
-    const policyKey = towerDrain.transitKey(loot && loot.drain && loot.drain.drainedRooms);
+    const plan = lootRelay.routeFor(loot);
+    const remaining = plan && lootRelay.stepsLeft(plan, creep, false);
+    if (remaining !== undefined && remaining !== null && routeDestination(creep, loot, cargo || RESOURCE_ENERGY)) {
+        const margin = config.get("loot.returnMargin", 50);
+        return {
+            mustHeadHome: !!ttl && ttl < remaining + margin,
+            tripTooLong: !cargo && !!ttl && ttl < lootRelay.stepsLeft(plan, creep, true) + plan.path.length - 1 + margin,
+        };
+    }
+    const policyKey = towerDrain.transitKey(loot && loot.drain && loot.drain.drainedRooms) + transitSafety.restrictionKey();
     const ttlUnchangedApartFromAge = !Number.isFinite(ttl) || !Number.isFinite(memo && memo.ttl) ||
         ttl === memo.ttl - elapsed;
     if (memo && memo.cargo === cargo && memo.policyKey === policyKey && elapsed < every && ttlUnchangedApartFromAge) {

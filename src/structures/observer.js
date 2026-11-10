@@ -140,33 +140,50 @@ function serveObserveRequests(observers) {
 // least-recently-seen. Scans the union of every observer's square (deduped
 // via `seen`) so a two-observer empire picks the single best room across
 // both ranges, not just whoever's square is scanned first (ROADMAP 0056).
+// Heap geometry only: live intel, scores and observer objects are never cached.
+// Preserve observer order and square traversal order, including ties/overlaps.
+const coverageCache = {};
+function coverage(observers, range, highwaysOnly) {
+    const key = (highwaysOnly ? "highway:" : "explore:") + range + ":" +
+        observers.map((obs) => obs && obs.room ? obs.room.name : "").join("|");
+    const slot = highwaysOnly ? "highway" : "explore";
+    if (coverageCache[slot] && coverageCache[slot].key === key) return coverageCache[slot].entries;
+    const entries = [], seen = new Set();
+    for (let i = 0; i < observers.length; i++) {
+        const obs = observers[i];
+        if (!obs || !obs.room) continue;
+        const [ox, oy] = roomNameToXY(obs.room.name);
+        for (let dx = -range; dx <= range; dx++) {
+            for (let dy = -range; dy <= range; dy++) {
+                const name = xyToRoomName(ox + dx, oy + dy);
+                if (seen.has(name)) continue;
+                seen.add(name);
+                if (!highwaysOnly || routing.isHighwayRoom(name)) entries.push([name, i]);
+            }
+        }
+    }
+    coverageCache[slot] = { key, entries };
+    return entries;
+}
+
 function explorePriority(observers) {
     const militaryWeight = config.get("observer.militaryWeight", 1);
     let best = null;
     let bestScore = -Infinity;
     let bestObserver = null;
-    const seen = {};
-
-    for (const obs of observers) {
-        const [ox, oy] = roomNameToXY(obs.room.name);
-        for (let dx = -OBSERVER_RANGE; dx <= OBSERVER_RANGE; dx++) {
-            for (let dy = -OBSERVER_RANGE; dy <= OBSERVER_RANGE; dy++) {
-                const roomName = xyToRoomName(ox + dx, oy + dy);
-                if (seen[roomName]) continue;
-                seen[roomName] = true;
-                const mem = Memory.rooms[roomName];
-                if (!mem || !mem.lastVisit) {
-                    obs.observeRoom(roomName);
-                    return true; // never seen - highest priority, stop here
-                }
-                const staleness = Game.time - mem.lastVisit;
-                const score = staleness * (1 + (mem.enemies || 0) * militaryWeight);
-                if (score > bestScore) {
-                    bestScore = score;
-                    best = roomName;
-                    bestObserver = obs;
-                }
-            }
+    for (const [roomName, observerIndex] of coverage(observers, OBSERVER_RANGE, false)) {
+        const obs = observers[observerIndex];
+        const mem = Memory.rooms[roomName];
+        if (!mem || !mem.lastVisit) {
+            obs.observeRoom(roomName);
+            return true; // never seen - highest priority, stop here
+        }
+        const staleness = Game.time - mem.lastVisit;
+        const score = staleness * (1 + (mem.enemies || 0) * militaryWeight);
+        if (score > bestScore) {
+            bestScore = score;
+            best = roomName;
+            bestObserver = obs;
         }
     }
     if (!best) return false;
@@ -190,29 +207,18 @@ function highwayScan(observers) {
     let best = null;
     let bestScore = -Infinity;
     let bestObserver = null;
-    const seen = {};
-
-    for (const obs of observers) {
-        if (!obs || !obs.room) continue;
-        const [ox, oy] = roomNameToXY(obs.room.name);
-        for (let dx = -maxRange; dx <= maxRange; dx++) {
-            for (let dy = -maxRange; dy <= maxRange; dy++) {
-                const roomName = xyToRoomName(ox + dx, oy + dy);
-                if (seen[roomName]) continue;
-                seen[roomName] = true;
-                if (!routing.isHighwayRoom(roomName)) continue;
-                const mem = Memory.rooms && Memory.rooms[roomName];
-                if (!mem || !mem.lastVisit) {
-                    obs.observeRoom(roomName);
-                    return true;
-                }
-                const staleness = Game.time - mem.lastVisit;
-                if (staleness > bestScore) {
-                    bestScore = staleness;
-                    best = roomName;
-                    bestObserver = obs;
-                }
-            }
+    for (const [roomName, observerIndex] of coverage(observers, maxRange, true)) {
+        const obs = observers[observerIndex];
+        const mem = Memory.rooms && Memory.rooms[roomName];
+        if (!mem || !mem.lastVisit) {
+            obs.observeRoom(roomName);
+            return true;
+        }
+        const staleness = Game.time - mem.lastVisit;
+        if (staleness > bestScore) {
+            bestScore = staleness;
+            best = roomName;
+            bestObserver = obs;
         }
     }
     if (!best || !bestObserver) return false;
@@ -281,4 +287,5 @@ module.exports.xyToRoomName = xyToRoomName;
 module.exports.expireLayoutRequests = expireLayoutRequests;
 module.exports.throttledHighwayScan = throttledHighwayScan;
 module.exports.highwayScan = highwayScan;
+module.exports.explorePriority = explorePriority;
 module.exports.resetHighwayTick = function () { highwayTick = -1; };

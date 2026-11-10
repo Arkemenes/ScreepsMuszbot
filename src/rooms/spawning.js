@@ -26,6 +26,14 @@ function bodyCost(body) {
     return _.sum(body, (part) => BODYPART_COST[part.type]);
 }
 
+// A live creep's body part types never change; damage/boosts do not change cost.
+// Weak keys retain neither dead creeps nor old tick objects.
+const renewalBodyCosts = new WeakMap();
+function renewalBodyCost(body) {
+    if (!renewalBodyCosts.has(body)) renewalBodyCosts.set(body, bodyCost(body));
+    return renewalBodyCosts.get(body);
+}
+
 // Fill order per (room, anchor), heap: ids in the order they were sorted plus the sorted
 // index permutation. Reused while the room's spawn/extension ids are exactly the same, so
 // the per-extension getRangeTo and the sort run once per layout change, not once per tick.
@@ -132,7 +140,7 @@ function renewIdleSpawns(room, spawns, totalSpawns) {
                 c.ticksToLive !== undefined &&
                 c.ticksToLive <= ttlThreshold &&
                 !_.some(c.body, (p) => p.type === CLAIM) &&
-                bodyCost(c.body) >= minBodyCost &&
+                renewalBodyCost(c.body) >= minBodyCost &&
                 spawn.pos.getRangeTo(c) <= 1
         );
         if (candidate) {
@@ -453,3 +461,4 @@ module.exports.resetIdleVerdict = function () {
     Object.keys(noDemand).forEach((name) => { delete noDemand[name]; });
 };
 module.exports.energyStructuresForSpawn = energyStructuresForSpawn;
+module.exports.renewalBodyCost = renewalBodyCost;

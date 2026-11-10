@@ -1588,6 +1588,7 @@ function assignLootJob(creep, job) {
 // resource type either way, just all in the same trip instead of a
 // separate mineralJob per compound.
 function runLootJob(creep) {
+    const reusePath = config.get("fixedCpu.haulerLootReusePath", 10);
     const job = creep.memory.lootJob;
     const from = Game.getObjectById(job.fromId);
     const pileHasLoot = job.dropped
@@ -1597,12 +1598,12 @@ function runLootJob(creep) {
     if (creep.store.getFreeCapacity() > 0 && pileHasLoot) {
         if (job.dropped) {
             const status = creep.pickup(from);
-            if (status === ERR_NOT_IN_RANGE) creep.moveTo(from, { range: 1 });
+            if (status === ERR_NOT_IN_RANGE) creep.moveTo(from, { range: 1, reusePath });
             return;
         }
         const resourceType = _.findKey(from.store, (amount) => amount > 0);
         const status = creep.withdraw(from, resourceType);
-        if (status === ERR_NOT_IN_RANGE) creep.moveTo(from, { range: 1 });
+        if (status === ERR_NOT_IN_RANGE) creep.moveTo(from, { range: 1, reusePath });
         return;
     }
 
@@ -1619,7 +1620,7 @@ function runLootJob(creep) {
         // Preserve cargo and wait near storage when no safe destination exists.
         const storage = roomStorage(creep.room);
         if (storage && !creep.pos.inRangeTo(storage, 1)) {
-            creep.moveTo(storage, { range: 1, reusePath: 10 });
+            creep.moveTo(storage, { range: 1, reusePath });
         }
         return;
     }
@@ -1627,7 +1628,7 @@ function runLootJob(creep) {
         ? stockPolicy.terminalFree(creep.room)
         : to.store.getFreeCapacity(resourceType);
     const status = creep.transfer(to, resourceType, Math.min(creep.store[resourceType], max));
-    if (status === ERR_NOT_IN_RANGE) creep.moveTo(to, { range: 1 });
+    if (status === ERR_NOT_IN_RANGE) creep.moveTo(to, { range: 1, reusePath });
 }
 
 // battlefieldLootJob is deliberately NOT part of this cascade - its shape

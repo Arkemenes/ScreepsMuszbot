@@ -1,10 +1,8 @@
-// Loot relay chain (ROADMAP 0187): the tile path from a loot room to its
-// mother's storage is split into one equal segment per live looter. Each
-// looter carries cargo only along its own segment and hands it creep-to-creep
-// to the next link; the last one delivers. Path, index and assignment live in
-// the heap only - Memory carries at most loot.relay. Any missing piece (no
-// path, no mother vision, fewer than 2 links) returns null so roles/looter.js
-// falls back to the 0184 round trip.
+// Shared loot route (0221): one heap path/index per mission for round trips.
+// Relay chains (0187) split the same path into one segment per live looter,
+// handing cargo creep-to-creep until the last link delivers. The relay's
+// segment protocol is unchanged; a missing link falls back to the round trip.
+// Missing/failed routes delegate to the ordinary room router.
 
 const config = require("../utils/config");
 const roomCache = require("../utils/roomCache");
@@ -16,6 +14,7 @@ const transitSafety = require("../utils/transitSafety");
 
 const plans = new Map(); // loot id -> plan
 const memberLists = new Map(); // loot id -> { tick, members, names }
+const routeWalkers = new Map(); // creep name -> position, stall and fallback window
 let sweepTick = -1;
 
 function members(loot, loadMembers) {
@@ -70,12 +69,17 @@ function searchPath(loot, dest) {
 const retryAt = new Map(); // loot id -> first tick another search may run
 let searchTick = -1;
 
-function canSearch(loot) {
+function canSearch(loot, sharedRoute) {
     const retry = retryAt.get(loot.id);
     if (retry !== undefined && Game.time >= retry - config.get("loot.relayRetryTicks", 500) &&
         Game.time < retry) return false;
     if (searchTick === Game.time) return false; // one path search per tick in total
     const cpu = Game.cpu;
+    if (sharedRoute) {
+        const limit = cpu && (cpu.tickLimit || cpu.limit);
+        return !cpu || !Number.isFinite(limit) || typeof cpu.getUsed !== "function" ||
+            limit - cpu.getUsed() >= config.get("loot.routeMinTickCpu", 5);
+    }
     return !cpu || !Number.isFinite(cpu.bucket) || cpu.bucket >= config.get("loot.relayMinBucket", 3000);
 }
 
@@ -143,7 +147,7 @@ function sweep() {
     sweepTick = Game.time;
     const missions = Memory.lootTargets || {};
     for (const [id, plan] of plans) {
-        if (!missions[id] || Game.time < plan.used || Game.time - plan.used > 100) plans.delete(id);
+        if (!missions[id] || Game.time < plan.used) plans.delete(id);
     }
     for (const [id, entry] of memberLists) {
         if (!missions[id] || Game.time < entry.tick || Game.time - entry.tick > 1) memberLists.delete(id);
@@ -151,17 +155,47 @@ function sweep() {
     for (const id of retryAt.keys()) {
         if (!missions[id]) retryAt.delete(id);
     }
+    for (const [name, state] of routeWalkers) {
+        if (!Game.creeps[name] || !missions[state.lootId] || Game.time < state.tick ||
+            Game.time - state.tick > config.get("loot.routeFallbackTicks", 10)) routeWalkers.delete(name);
+    }
 }
 
-// The plan for this mission (or null), re-dividing when the live set changes.
-function planFor(loot, members, memberNames) {
+// Both round trips and relay links share the same mission path in the heap.
+// A looter asks up to three times per tick (travel, headroom, delivery) and every
+// answer is the same within the tick, so the policy keys are built only once.
+const routeMemo = new Map(); // loot id + mode -> { plan, mission }, this tick only
+let routeMemoTick = -1;
+
+function routeFor(loot, sharedRoute = true) {
+    if (!loot) return null;
+    if (routeMemoTick !== Game.time) { routeMemoTick = Game.time; routeMemo.clear(); }
+    const memoKey = loot.id + (sharedRoute ? ":shared" : ":relay");
+    const mission = (Memory.lootTargets || {})[loot.id];
+    const hit = routeMemo.get(memoKey);
+    // The room-by-room safety scan is what the memo saves; a new policy still re-checks it.
+    const policyKey = towerDrain.transitKey(loot.drain && loot.drain.drainedRooms) + transitSafety.restrictionKey();
+    if (hit && mission && hit.mission === mission && hit.policyKey === policyKey) return hit.plan;
+    const plan = resolveRoute(loot, sharedRoute);
+    // A missing plan stays unmemoized: a deferred search may still run later this tick.
+    if (plan) routeMemo.set(memoKey, { plan, mission, policyKey });
+    else routeMemo.delete(memoKey);
+    return plan;
+}
+
+function resolveRoute(loot, sharedRoute) {
     sweep();
-    if (!enabled(loot) || members.length < 2) return null;
+    if (!(Memory.lootTargets || {})[loot.id]) {
+        plans.delete(loot.id);
+        retryAt.delete(loot.id);
+        return null;
+    }
     const dest = destination(loot);
     if (!dest) return null;
     let plan = plans.get(loot.id);
     const policyKey = towerDrain.transitKey(loot.drain && loot.drain.drainedRooms) + transitSafety.restrictionKey();
-    if (plan && (plan.policyKey !== policyKey || [...plan.byRoom.keys()].some((name) =>
+    if (plan && (plan.loot.room !== loot.room || plan.loot.from !== loot.from ||
+        plan.policyKey !== policyKey || [...plan.byRoom.keys()].some((name) =>
         name !== loot.room && name !== loot.from && (transitSafety.isBlockedRoom(name) ||
             remotes.hasHostiles(name) || remotes.isForeignOwned(name) &&
                 !towerDrain.trustedRoom(name, loot.drain && loot.drain.drainedRooms))))) {
@@ -175,11 +209,12 @@ function planFor(loot, members, memberNames) {
     if (stale) {
         // an expired plan for the same store keeps serving until a search may run
         const usable = plan && plan.destId === dest.id;
-        if (!canSearch(loot)) {
+        if (!canSearch(loot, sharedRoute)) {
             if (!usable) return null;
         } else {
             searchTick = Game.time;
-            const fresh = newPlan(loot, dest);
+            let fresh;
+            try { fresh = newPlan(loot, dest); } catch (err) { fresh = null; }
             if (fresh) {
                 retryAt.delete(loot.id);
                 plan = fresh;
@@ -195,6 +230,14 @@ function planFor(loot, members, memberNames) {
         }
     }
     plan.used = Game.time;
+    return plan;
+}
+
+// The relay keeps its existing enable/bucket rules and segment protocol.
+function planFor(loot, members, memberNames) {
+    if (!enabled(loot) || members.length < 2) return null;
+    const plan = routeFor(loot, false);
+    if (!plan) return null;
     const names = memberNames === undefined ? members.map((c) => c.name).sort().join(",") : memberNames;
     if (plan.members !== names) {
         const bounds = boundaries(plan.path, members.length);
@@ -222,6 +265,53 @@ function link(loot, creep, members, memberNames) {
 
 function indexOf(plan, pos) {
     return plan.index.get(key(pos));
+}
+
+function stepsLeft(plan, creep, towardMission) {
+    const here = indexOf(plan, creep.pos);
+    return here === undefined ? undefined : towardMission ? here : plan.path.length - 1 - here;
+}
+
+// Null delegates to the ordinary router. Only attempted walking counts as stuck.
+function step(creep, plan, towardMission) {
+    const target = towardMission ? 0 : plan.path.length - 1;
+    const here = indexOf(plan, creep.pos);
+    if (here === target) { routeWalkers.delete(creep.name); return OK; }
+    let state = routeWalkers.get(creep.name);
+    const pos = key(creep.pos);
+    if (!state || state.plan !== plan || state.toward !== towardMission || Game.time < state.tick) {
+        state = { plan, toward: towardMission, lootId: plan.loot.id, pos, best: here, tick: Game.time, stuck: 0, until: 0 };
+        routeWalkers.set(creep.name, state);
+    }
+    if (Game.time < state.until) { state.tick = Game.time; return null; }
+    if (state.until) { state.until = 0; state.stuck = 0; state.pos = pos; state.best = here; state.tick = Game.time; }
+    if (state.tick !== Game.time) {
+        // Progress is a new best index, not a changed tile: a creep pushed back and forth
+        // across a room border changes position every tick without advancing.
+        const progressed = here !== undefined && state.best !== undefined
+            ? (towardMission ? here < state.best : here > state.best) : state.pos !== pos;
+        if (progressed) state.stuck = 0;
+        else if (!creep.fatigue) state.stuck++;
+        if (here !== undefined && (progressed || state.best === undefined)) state.best = here;
+        state.pos = pos;
+        state.tick = Game.time;
+    }
+    if (state.stuck >= config.get("loot.routeStuckTicks", 3)) {
+        state.until = Game.time + config.get("loot.routeFallbackTicks", 10);
+        return null;
+    }
+    let result;
+    try {
+        if (here !== undefined) {
+            const next = plan.path[here + (towardMission ? -1 : 1)];
+            result = creep.move(creep.pos.getDirectionTo(next));
+        } else {
+            const near = nearestIndex(plan, creep.pos);
+            if (near === undefined) return null;
+            result = creep.moveTo(plan.path[near], { range: 0, reusePath: 10 });
+        }
+    } catch (err) { return null; }
+    return result === OK || result === ERR_TIRED ? result : null;
 }
 
 // Walk the stored path to `target` (forward or backward); off the path, rejoin
@@ -253,4 +343,4 @@ function describe(loot) {
     };
 }
 
-module.exports = { enabled, boundaries, members, link, walk, indexOf, describe, isEdge };
+module.exports = { enabled, boundaries, members, link, walk, indexOf, describe, isEdge, routeFor, step, stepsLeft };

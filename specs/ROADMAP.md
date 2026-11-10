@@ -35,6 +35,9 @@ detalhe.
 
 | #    | Feature | Status | Notas |
 |------|---------|--------|-------|
+| 0222 | [Reduzir CPU fixa](features/0222-fixed-cpu-cut/spec.md) | done (local) | ARK-352, 2026-11-10: caches de observer/builder/renewal e retenção de swing/experiments. Meta de 1,0 CPU/tick não atingida no código (estimativa 0,12–0,48); itens descartados em `notes.md`. |
+| 0221 | [Rota compartilhada dos looters](features/0221-looter-shared-route/spec.md) | done (local) | ARK-351, 2026-11-10: uma busca por missão no heap, passo por índice, headroom por passos restantes. As missões seguem em qualquer faixa do bucket. |
+| 0220 | [autoLoot em duas camadas](features/0220-auto-loot-tiers/spec.md) | done (local) | ARK-350, 2026-11-10: survey ~1h, watch ~1 min de até 3 salas, break-even na Memory, observações bloqueadas em low/critical. |
 | 0219 | [Saque automático de salas inativas](features/0219-auto-loot/spec.md) | done (local) | Amostras a cada 60 ticks, inatividade >3600, ROI com preços/corpos/viagens/CPU/drain, roster limitado e observers compartilhados; 48 assertions novas. Grunt/deploy e aceite live pendentes por restrição da unidade C. |
 | 0218 | [Trânsito por salas de oponentes passivos](features/0218-transit-through-passive-rooms/spec.md) | done (local) | Toda missão de saque: routing opt-in para looter/drainer, fila de probe/drenagem de trânsito, liberações temporárias revogáveis por dano e caches/TTL/relay consistentes. Critérios 1–7 no smoke; build, deploy e aceite live W4N48→W7N48 pendentes por restrição desta unidade. |
 | 0217 | [CPU dos looters em rotas longas](features/0217-looter-cpu/spec.md) | done (local) | ARK-344, medição ao vivo 2026-11-09: menos re-checagens em trânsito e limite de looters com bucket baixo. |

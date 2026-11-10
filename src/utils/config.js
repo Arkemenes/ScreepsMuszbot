@@ -8,6 +8,14 @@
 // any level just falls through (constitution §3).
 
 const defaults = {
+    // BEGIN 0222: fixed CPU reductions (independent of loot mission settings).
+    fixedCpu: {
+        builderSpatialMin: 32,
+        experimentClosedKeep: 5,
+        swingObservationKeep: 20,
+        haulerLootReusePath: 10,
+    },
+    // END 0222
     boost: {
         // ROADMAP 0149 executor (utils/boostExecutor): on by default in every room (user decision:
         // new features on; viability first) - boostPolicy.worth decides each boost from observed
@@ -907,7 +915,10 @@ const defaults = {
     autoLoot: {
         enabled: true,
         idleTicks: 3600,
-        sampleTicks: 60,
+        surveyTicks: 800,
+        watchTicks: 15,
+        maxWatched: 3,
+        observeEvery: 4,
         maxSampleGap: 120,
         maxCandidates: 50,
         candidateTtl: 7200,
@@ -950,6 +961,10 @@ const defaults = {
         relayRetryTicks: 500,
         // no new path search below this bucket (the 0184 round trip continues)
         relayMinBucket: 3000,
+        // ROADMAP 0221: shared round-trip routes need tick CPU, in every bucket band.
+        routeMinTickCpu: 5,
+        routeStuckTicks: 3,
+        routeFallbackTicks: 10,
         // Presence of towers/armed creeps never pauses a loot mission.
         cancelHpRatio: 0.5,
     },
