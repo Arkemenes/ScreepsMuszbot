@@ -75,7 +75,12 @@ function searchPath(loot, dest) {
         // incomplete paths. The room graph already knows which rooms the path can use.
         const hops = routing.findRoute(dest.pos.roomName, loot.room,
             Object.assign({ allowUnplannedHop: true, incrementalRoute: true }, towerDrain.travelOptions(loot)));
-        const corridor = Array.isArray(hops) ? new Set([dest.pos.roomName, loot.room].concat(hops.map((step) => step.room))) : null;
+        // No graph route: an unrestricted search would only burn ops on the same answer.
+        if (!Array.isArray(hops)) {
+            noteRoute(loot, "no-graph-route");
+            return null;
+        }
+        const corridor = new Set([dest.pos.roomName, loot.room].concat(hops.map((step) => step.room)));
         const roomCost = routing.avoidCostCallback([], Object.assign({ currentRoomName: dest.pos.roomName,
             targetRoomName: loot.room }, towerDrain.travelOptions(loot)));
         const result = routeSearched(loot, PathFinder.search(dest.pos, { pos: new RoomPosition(25, 25, loot.room), range: 23 }, {
@@ -83,7 +88,7 @@ function searchPath(loot, dest) {
             swampCost: 10,
             maxRooms: config.get("loot.relayMaxRooms", 16),
             maxOps: config.get("loot.relayMaxOps", 10000),
-            roomCallback: (roomName, matrix) => (corridor && !corridor.has(roomName) ? false : roomCost(roomName, matrix)),
+            roomCallback: (roomName, matrix) => (corridor.has(roomName) ? roomCost(roomName, matrix) : false),
         }));
         if (!result || result.incomplete || !result.path || !result.path.length) return null;
         const path = result.path.slice().reverse();
@@ -181,6 +186,9 @@ function sweep() {
     for (const id of retryAt.keys()) {
         if (!missions[id]) retryAt.delete(id);
     }
+    for (const id of routeNotes.keys()) {
+        if (!missions[id]) routeNotes.delete(id);
+    }
     for (const [name, state] of routeWalkers) {
         if (!Game.creeps[name] || !missions[state.lootId] || Game.time < state.tick ||
             Game.time - state.tick > config.get("loot.routeFallbackTicks", 10)) routeWalkers.delete(name);
@@ -226,6 +234,7 @@ function resolveRoute(loot, sharedRoute) {
             remotes.hasHostiles(name) || remotes.isForeignOwned(name) &&
                 !towerDrain.trustedRoom(name, loot.drain && loot.drain.drainedRooms))))) {
         // Never keep an unsafe old path while waiting for the search budget.
+        noteRoute(loot, "revoked");
         plans.delete(loot.id);
         retryAt.delete(loot.id);
         plan = null;
