@@ -10,4 +10,4 @@
 - [x] `notes.md` com ganho estimado ou motivo de descarte por item
 - [x] Assertions da spec no smoke para itens aplicados; assertions específicas dos caches
 - [x] `node --check` em todos os JS tocados e smoke offline verde
-- [ ] Lead: medir Memory <205 KB e redução >=1,0 CPU/tick fora do loot após integração/deploy; alvo não demonstrado nesta unidade
+- [x] Lead: Memory em 165 KB ao vivo (via 0223); redução ≥1,0 CPU/tick só com 0220, 0221 e 0223 somadas
