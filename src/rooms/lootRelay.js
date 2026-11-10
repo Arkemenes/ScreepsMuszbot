@@ -49,16 +49,42 @@ function destination(loot) {
 // Searched from the mother's store toward the loot room and reversed: any
 // interior tile of the loot room ends the search, so walls/ramparts around
 // the room's center can no longer turn it into a full-maxOps failure.
+// What the last route resolution of each mission found (heap; published by autoLoot stats).
+const routeNotes = new Map(); // loot id -> { tick, state, ... }
+
+function noteRoute(loot, state, detail) {
+    routeNotes.set(loot.id, Object.assign({ tick: Game.time, state, room: loot.room }, detail));
+}
+
+function routeSearched(loot, result) {
+    if (result) {
+        noteRoute(loot, result.incomplete ? "incomplete" : "found",
+            { ops: result.ops, cost: result.cost, steps: result.path ? result.path.length : 0 });
+    }
+    return result;
+}
+
+function routeDiagnostics() {
+    for (const id of routeNotes.keys()) if (!(Memory.lootTargets || {})[id]) routeNotes.delete(id);
+    return Object.fromEntries(routeNotes);
+}
+
 function searchPath(loot, dest) {
     return cpuMeter.span("loot.relayPath", () => {
-        const result = PathFinder.search(dest.pos, { pos: new RoomPosition(25, 25, loot.room), range: 23 }, {
+        // Live, unrestricted searches spent all their ops around the route and returned
+        // incomplete paths. The room graph already knows which rooms the path can use.
+        const hops = routing.findRoute(dest.pos.roomName, loot.room,
+            Object.assign({ allowUnplannedHop: true, incrementalRoute: true }, towerDrain.travelOptions(loot)));
+        const corridor = Array.isArray(hops) ? new Set([dest.pos.roomName, loot.room].concat(hops.map((step) => step.room))) : null;
+        const roomCost = routing.avoidCostCallback([], Object.assign({ currentRoomName: dest.pos.roomName,
+            targetRoomName: loot.room }, towerDrain.travelOptions(loot)));
+        const result = routeSearched(loot, PathFinder.search(dest.pos, { pos: new RoomPosition(25, 25, loot.room), range: 23 }, {
             plainCost: 2,
             swampCost: 10,
             maxRooms: config.get("loot.relayMaxRooms", 16),
             maxOps: config.get("loot.relayMaxOps", 10000),
-            roomCallback: routing.avoidCostCallback([], Object.assign({ currentRoomName: dest.pos.roomName,
-                targetRoomName: loot.room }, towerDrain.travelOptions(loot))),
-        });
+            roomCallback: (roomName, matrix) => (corridor && !corridor.has(roomName) ? false : roomCost(roomName, matrix)),
+        }));
         if (!result || result.incomplete || !result.path || !result.path.length) return null;
         const path = result.path.slice().reverse();
         return path[0].roomName === loot.room ? path : null;
@@ -214,7 +240,10 @@ function resolveRoute(loot, sharedRoute) {
         } else {
             searchTick = Game.time;
             let fresh;
-            try { fresh = newPlan(loot, dest); } catch (err) { fresh = null; }
+            try { fresh = newPlan(loot, dest); } catch (err) {
+                fresh = null;
+                noteRoute(loot, "error", { message: String(err && err.message || err).slice(0, 120) });
+            }
             if (fresh) {
                 retryAt.delete(loot.id);
                 plan = fresh;
@@ -343,4 +372,4 @@ function describe(loot) {
     };
 }
 
-module.exports = { enabled, boundaries, members, link, walk, indexOf, describe, isEdge, routeFor, step, stepsLeft };
+module.exports = { routeDiagnostics, enabled, boundaries, members, link, walk, indexOf, describe, isEdge, routeFor, step, stepsLeft };

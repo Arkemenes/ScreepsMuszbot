@@ -427,7 +427,8 @@ function publishStats() {
         // Watched rooms only: this object is serialized with Memory on every tick.
         breakEven: Object.fromEntries((Memory.autoLoot && Memory.autoLoot.watch || []).map((name) =>
             [name, Memory.autoLoot.candidates[name] && Memory.autoLoot.candidates[name][3]])),
-        active: automaticMissions().length, last: lastDecision };
+        active: automaticMissions().length, last: lastDecision,
+        routes: require("./lootRelay").routeDiagnostics() };
 }
 
 global.autoLootStatus = function (name) {

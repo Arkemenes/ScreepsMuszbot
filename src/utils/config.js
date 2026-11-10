@@ -955,7 +955,7 @@ const defaults = {
         relayRepathTicks: 1500,
         // a full giver waits this long at its handoff point before delivering itself
         relayWaitTicks: 50,
-        relayMaxOps: 10000,
+        relayMaxOps: 30000,
         relayMaxRooms: 16,
         // a failed path search waits this long before another attempt
         relayRetryTicks: 500,

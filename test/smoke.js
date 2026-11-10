@@ -15500,6 +15500,7 @@ function mineralStore(resources, freeCap) {
         looter.run(b.creep);
         assert(b.actions.join() === "move:" + RIGHT && a.actions[0] === "move:" + LEFT && searches === 1,
             "0221: the plan is used in both directions");
+        routes = 0; // the plan search itself may consult the room graph once
         a.creep.ticksToLive = 60;
         const short = looter.headroom(a.creep);
         a.creep.ticksToLive = 100;
@@ -20335,9 +20336,13 @@ require("./simulationLabCases")(PROJECT, assert);
             f.mother.storage = { id: "relayStore218", pos: new RoomPosition(25, 25, home) };
             drain.setOpponent("Transit218", "passive", transit);
             let blocked = false;
+            // The search is limited to the graph route; keep the transit room inside it.
+            const routing218 = require(path.join(PROJECT, "src/utils/routing"));
+            const graphRoute218 = routing218.findRoute;
+            routing218.findRoute = () => [{ room: transit }, { room: target }];
             PathFinder.search = (start, goal, opts) => {
                 const matrix = opts.roomCallback(transit);
-                blocked = matrix && matrix.get(20, 20) === 255;
+                blocked = matrix === false || !!(matrix && matrix.get(20, 20) === 255);
                 return blocked ? { incomplete: true, path: [] } : { incomplete: false,
                     path: Array.from({ length: 12 }, (_, i) => new RoomPosition(10 + i, 20,
                         i < 4 ? home : i < 8 ? transit : target)) };
@@ -20347,6 +20352,7 @@ require("./simulationLabCases")(PROJECT, assert);
             const first = relay.link(f.loot, members[0], members);
             drain.setOpponent("Transit218", "aggressive", transit); Game.time++;
             const revoked = relay.link(f.loot, members[0], members);
+            routing218.findRoute = graphRoute218;
             assert(first && !revoked && blocked, "0218: an unsafe relay path is discarded and its replacement search blocks aggressive transit");
         }
     } finally {
