@@ -52,6 +52,53 @@ function destination(loot) {
 // What the last route resolution of each mission found (heap; published by autoLoot stats).
 const routeNotes = new Map(); // loot id -> { tick, state, ... }
 
+// 0224: a search only sees structures in rooms visible at that moment, so a path can
+// cross walls of a room seen later (live: W5N48, constructed walls on y=47 kept six
+// looters stuck for ~1000 ticks). The first look at each plan room checks its tiles,
+// and the obstacles seen stay in the heap for later searches made without vision.
+const knownObstacles = new Map(); // room name -> { tick, tiles: Set of "x:y" blocking tiles }
+const OBSTACLES = typeof OBSTACLE_OBJECT_TYPES !== "undefined" ? OBSTACLE_OBJECT_TYPES
+    : ["spawn", "creep", "powerCreep", "source", "mineral", "controller", "constructedWall", "extension", "link",
+        "storage", "tower", "observer", "powerSpawn", "powerBank", "lab", "terminal", "nuker", "factory", "invaderCore"];
+
+function obstacleTiles(room) {
+    const tiles = new Set();
+    for (const s of roomCache.structures(room)) {
+        const passable = s.structureType === STRUCTURE_RAMPART ? (s.my || s.isPublic)
+            : s.structureType === STRUCTURE_ROAD || s.structureType === STRUCTURE_CONTAINER ||
+                OBSTACLES.indexOf(s.structureType) === -1;
+        if (!passable) tiles.add(s.pos.x + ":" + s.pos.y);
+    }
+    return tiles;
+}
+
+// True when a newly visible plan room has a blocking structure on the path.
+function blockedByStructure(plan) {
+    for (const [roomName, indices] of plan.byRoom) {
+        if (plan.checked.has(roomName)) continue;
+        const room = Game.rooms[roomName];
+        if (!room) continue;
+        plan.checked.add(roomName);
+        const tiles = obstacleTiles(room);
+        knownObstacles.set(roomName, { tick: Game.time, tiles });
+        if (indices.some((i) => tiles.has(plan.path[i].x + ":" + plan.path[i].y))) return roomName;
+    }
+    return null;
+}
+
+function withKnownObstacles(roomName, base) {
+    if (base === false || Game.rooms[roomName]) return base;
+    const seen = knownObstacles.get(roomName);
+    const tiles = seen && seen.tiles;
+    if (!tiles || !tiles.size) return base;
+    const matrix = base ? base.clone() : new PathFinder.CostMatrix();
+    for (const tile of tiles) {
+        const [x, y] = tile.split(":");
+        matrix.set(+x, +y, 255);
+    }
+    return matrix;
+}
+
 function noteRoute(loot, state, detail) {
     routeNotes.set(loot.id, Object.assign({ tick: Game.time, state, room: loot.room }, detail));
 }
@@ -88,7 +135,8 @@ function searchPath(loot, dest) {
             swampCost: 10,
             maxRooms: config.get("loot.relayMaxRooms", 16),
             maxOps: config.get("loot.relayMaxOps", 10000),
-            roomCallback: (roomName, matrix) => (corridor.has(roomName) ? roomCost(roomName, matrix) : false),
+            roomCallback: (roomName, matrix) => (corridor.has(roomName)
+                ? withKnownObstacles(roomName, roomCost(roomName, matrix)) : false),
         }));
         if (!result || result.incomplete || !result.path || !result.path.length) return null;
         const path = result.path.slice().reverse();
@@ -139,7 +187,10 @@ function boundaries(path, n) {
 
 // Path index of a creep: on the path exactly, else the closest tile of the
 // path in its room, -1 in the loot room itself, the path end anywhere else.
-function nearestIndex(plan, pos) {
+// 0224: an exit tile costs one more (stepping on it flips the creep into the
+// next room, live: a loaded looter bounced W5N48/W5N47), and `ahead` (+1 toward
+// the store, -1 toward the mission) breaks ties in the direction of travel.
+function nearestIndex(plan, pos, ahead) {
     const exact = plan.index.get(key(pos));
     if (exact !== undefined) return exact;
     const inRoom = plan.byRoom.get(pos.roomName);
@@ -147,8 +198,10 @@ function nearestIndex(plan, pos) {
     let best, bestRange = Infinity;
     for (const i of inRoom) {
         const p = plan.path[i];
-        const range = Math.max(Math.abs(p.x - pos.x), Math.abs(p.y - pos.y));
-        if (range < bestRange) { best = i; bestRange = range; }
+        const range = Math.max(Math.abs(p.x - pos.x), Math.abs(p.y - pos.y)) + (isEdge(p) ? 1 : 0);
+        if (range < bestRange || (range === bestRange && ahead && (ahead > 0 ? i > best : i < best))) {
+            best = i; bestRange = range;
+        }
     }
     return best;
 }
@@ -170,7 +223,7 @@ function newPlan(loot, dest) {
     });
     return { destId: dest.id, tick: Game.time, used: Game.time, path, index, byRoom,
         policyKey: towerDrain.transitKey(loot.drain && loot.drain.drainedRooms) + transitSafety.restrictionKey(), loot,
-        members: null, bounds: null, assign: new Map() };
+        members: null, bounds: null, assign: new Map(), checked: new Set() };
 }
 
 function sweep() {
@@ -188,6 +241,11 @@ function sweep() {
     }
     for (const id of routeNotes.keys()) {
         if (!missions[id]) routeNotes.delete(id);
+    }
+    // A wall seen long ago may have decayed or been removed while the room was out of sight.
+    const obstacleTtl = config.get("loot.obstacleTtlTicks", 20000);
+    for (const [roomName, seen] of knownObstacles) {
+        if (Game.time < seen.tick || Game.time - seen.tick > obstacleTtl) knownObstacles.delete(roomName);
     }
     for (const [name, state] of routeWalkers) {
         if (!Game.creeps[name] || !missions[state.lootId] || Game.time < state.tick ||
@@ -235,6 +293,14 @@ function resolveRoute(loot, sharedRoute) {
                 !towerDrain.trustedRoom(name, loot.drain && loot.drain.drainedRooms))))) {
         // Never keep an unsafe old path while waiting for the search budget.
         noteRoute(loot, "revoked");
+        plans.delete(loot.id);
+        retryAt.delete(loot.id);
+        plan = null;
+    }
+    const blockedRoom = plan && blockedByStructure(plan);
+    if (blockedRoom) {
+        // The room is visible now, so the next search sees the walls (and the heap keeps them).
+        noteRoute(loot, "blocked", { blockedRoom });
         plans.delete(loot.id);
         retryAt.delete(loot.id);
         plan = null;
@@ -344,7 +410,7 @@ function step(creep, plan, towardMission) {
             const next = plan.path[here + (towardMission ? -1 : 1)];
             result = creep.move(creep.pos.getDirectionTo(next));
         } else {
-            const near = nearestIndex(plan, creep.pos);
+            const near = nearestIndex(plan, creep.pos, towardMission ? -1 : 1);
             if (near === undefined) return null;
             result = creep.moveTo(plan.path[near], { range: 0, reusePath: 10 });
         }
@@ -362,7 +428,9 @@ function walk(creep, plan, target) {
             : plan.path.slice(target, here + 1).reverse();
         return creep.moveByPath(steps);
     }
-    const near = nearestIndex(plan, creep.pos);
+    // Off the path the creep's own index is unknown; only the path ends give a direction.
+    const ahead = target === 0 ? -1 : target === plan.path.length - 1 ? 1 : undefined;
+    const near = nearestIndex(plan, creep.pos, ahead);
     if (near !== undefined) return creep.moveTo(plan.path[near], { range: 0, reusePath: 10 });
     return routing.travelToRoom(creep, plan.path[target].roomName, Object.assign({ range: 20, reusePath: 20,
         blockHostiles: false }, towerDrain.travelOptions(plan.loot)));

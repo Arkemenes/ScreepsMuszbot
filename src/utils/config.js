@@ -963,6 +963,8 @@ const defaults = {
         relayMinBucket: 3000,
         // ROADMAP 0221: shared round-trip routes need tick CPU, in every bucket band.
         routeMinTickCpu: 5,
+        // 0224: blocking tiles seen on a loot route stay this long for searches without vision
+        obstacleTtlTicks: 20000,
         routeStuckTicks: 3,
         routeFallbackTicks: 10,
         // Presence of towers/armed creeps never pauses a loot mission.

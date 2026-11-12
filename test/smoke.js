@@ -15604,6 +15604,80 @@ function mineralStore(resources, freeCap) {
 }
 // --- END 0221 ------------------------------------------------------------
 
+// --- BEGIN 0224: loot plans check walls of rooms seen after the search -------
+{
+    const relay = require(path.join(PROJECT, "src/rooms/lootRelay"));
+    const looter = require(path.join(PROJECT, "src/roles/looter"));
+    const routing = require(path.join(PROJECT, "src/utils/routing"));
+    const drain = require(path.join(PROJECT, "src/rooms/towerDrain"));
+    const safety = require(path.join(PROJECT, "src/utils/transitSafety"));
+    const saved = { rooms: Game.rooms, creeps: Game.creeps, cpu: Game.cpu, targets: Memory.lootTargets,
+        settings: Memory.settings, search: PathFinder.search, findRoute: routing.findRoute,
+        transitKey: drain.transitKey, restrictionKey: safety.restrictionKey };
+    const home = "WallMother0224", target = "WallTarget0224", middle = "WallTransit0224";
+    const points = [new RoomPosition(48, 25, target), new RoomPosition(49, 25, target),
+        new RoomPosition(0, 25, middle), new RoomPosition(1, 25, middle), new RoomPosition(2, 25, middle),
+        new RoomPosition(3, 25, middle), new RoomPosition(4, 25, middle), new RoomPosition(5, 25, middle),
+        new RoomPosition(0, 25, home), new RoomPosition(1, 25, home)];
+    const store = { id: "store0224", pos: new RoomPosition(2, 25, home), store: { getFreeCapacity: () => 1000 } };
+    const mission = { id: "wall0224", room: target, from: home, relay: false };
+    let searches = 0, lastCallback = null;
+    try {
+        Game.time++;
+        Game.creeps = {};
+        Game.rooms = { [home]: { name: home, controller: { my: true }, storage: store, find: () => [] } };
+        Memory.lootTargets = { [mission.id]: mission };
+        Memory.settings = Object.assign({}, saved.settings, { loot: Object.assign({}, saved.settings.loot,
+            { relay: false }) });
+        Game.cpu = { bucket: 10000, tickLimit: 20, getUsed: () => 0 };
+        REG[store.id] = store;
+        PathFinder.search = (origin, goal, opts) => {
+            searches++;
+            lastCallback = opts.roomCallback;
+            return { path: points.slice().reverse(), incomplete: false };
+        };
+        routing.findRoute = () => [{ room: middle }];
+        drain.transitKey = () => "k";
+        safety.restrictionKey = () => "k";
+        const first = relay.routeFor(mission);
+        Game.time++;
+        assert(relay.routeFor(mission) === first && searches === 1,
+            "0224: a plan whose rooms show no wall is kept");
+        const wall = { structureType: STRUCTURE_WALL, pos: new RoomPosition(3, 25, middle) };
+        Game.rooms[middle] = { name: middle, find: (type) => (type === FIND_STRUCTURES ? [wall] : []) };
+        Game.time++;
+        const second = relay.routeFor(mission);
+        assert(first && second && second !== first && searches === 2,
+            "0224: a wall on the path of a newly visible room revokes the plan and searches again");
+        delete Game.rooms[middle];
+        const matrix = lastCallback(middle);
+        assert(matrix && matrix.get(3, 25) === 255,
+            "0224: a later search without vision keeps the walls seen in the heap");
+
+        const cargo = { energy: 100, getUsedCapacity: () => cargo.energy, getFreeCapacity: () => 100 - cargo.energy };
+        const actions = [];
+        const pos = new RoomPosition(1, 24, middle);
+        const creep = { name: "edge0224", pos, room: { name: middle, find: () => [] }, store: cargo,
+            memory: { role: "looter", lootId: mission.id, targetRoom: target, home },
+            hits: 100, hitsMax: 100, ticksToLive: 1400,
+            move: (dir) => { actions.push("move:" + dir); return OK; },
+            moveTo: (p) => { actions.push("moveTo:" + (p.pos || p).x); return OK; },
+            transfer: () => OK };
+        Game.creeps[creep.name] = creep;
+        Game.time++;
+        looter.run(creep);
+        assert(actions.join() === "moveTo:2",
+            "0224: a loaded looter off the path rejoins ahead and never on an exit tile");
+    } finally {
+        Game.rooms = saved.rooms; Game.creeps = saved.creeps; Game.cpu = saved.cpu;
+        Memory.lootTargets = saved.targets; Memory.settings = saved.settings;
+        PathFinder.search = saved.search; routing.findRoute = saved.findRoute;
+        drain.transitKey = saved.transitKey; safety.restrictionKey = saved.restrictionKey;
+        delete REG[store.id]; Game.time++;
+    }
+}
+// --- END 0224 ------------------------------------------------------------
+
 // --- ROADMAP 0052: notifyWhenAttacked(false) for routine-exposure roles --
 {
     const scoutMod = require(path.join(PROJECT, "src/roles/scout"));

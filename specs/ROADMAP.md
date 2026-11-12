@@ -35,6 +35,7 @@ detalhe.
 
 | #    | Feature | Status | Notas |
 |------|---------|--------|-------|
+| 0224 | [Caminho dos looters checa muralhas](features/0224-loot-route-walls/spec.md) | done (local) | 2026-11-12: plano revogado quando uma sala vista depois da busca tem muralha no caminho; obstáculos no heap para buscas sem visão; volta ao caminho evita tile de saída. Regressão da 0221 (looters presos em W5N48). |
 | 0223 | [Memory.stats em segmento](features/0223-stats-segment/spec.md) | done (local) | ARK-354, 2026-11-10: stats fora da serialização por tick, segmento 99 ~1x/min, exporter com fallback. Procedimento em `docs/exporter-deploy.md`. |
 | 0222 | [Reduzir CPU fixa](features/0222-fixed-cpu-cut/spec.md) | done (local) | ARK-352, 2026-11-10: caches de observer/builder/renewal e retenção de swing/experiments. Meta de 1,0 CPU/tick não atingida no código (estimativa 0,12–0,48); itens descartados em `notes.md`. |
 | 0221 | [Rota compartilhada dos looters](features/0221-looter-shared-route/spec.md) | done (local) | ARK-351, 2026-11-10: uma busca por missão no heap, passo por índice, headroom por passos restantes. As missões seguem em qualquer faixa do bucket. |
