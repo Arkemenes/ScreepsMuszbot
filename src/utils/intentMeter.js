@@ -6,6 +6,7 @@
 // the counts into the cpuMeter "intents" group each tick (cpu = count * INTENT_CPU), so
 // Memory.stats.cpu.meter.intents.<class.method> and .intentCpu publish them per tick.
 // The wrapper is one apply() and a compare per call - far below the 0.2 it measures.
+const memoryFlush = require("./memoryFlush");
 const INTENT_CPU = 0.2;
 // say and pull are not wrapped: the driver's freeMethods charge them nothing
 // (screeps/driver lib/runtime/runtime.js, intents.set).
@@ -62,6 +63,7 @@ function wrap(proto, name, key) {
         if (result === 0 && !(dryRunAware && arguments[2] && arguments[2].dryRun)) {
             counts[key] = (counts[key] || 0) + 1;
             if (tap !== null) tap(activeGroup, key);
+            memoryFlush.intent(key); // ROADMAP 0225
         }
         return result;
     };

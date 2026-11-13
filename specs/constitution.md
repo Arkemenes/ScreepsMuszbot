@@ -24,9 +24,12 @@ custos.
 - Degradar graciosamente quando `Game.cpu.bucket` está baixo (pular
   planejamento, visuais).
 
-## 2. Memory is serialized every tick
+## 2. Memory is serialized on a cadence
 
-`RawMemory._parsed = Memory` roda todo tick; o custo escala com o tamanho.
+`RawMemory._parsed = Memory` roda 1 tick em `memory.flushEvery` (ROADMAP 0225) e em todo
+tick com spawn, envio de terminal ou chamada de mercado; o custo escala com o tamanho.
+Um reset global perde os ticks não gravados: o que não pode se perder pede a gravação
+(`utils/memoryFlush.request`).
 
 - **Pequena.** Só o que precisa persistir e ser lido de volta depois.
 - **Dado estático / derivado → heap** (`terrain`, cost matrices, cache de

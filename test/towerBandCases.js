@@ -26,6 +26,7 @@ module.exports = function (project, assert) {
             global.Memory = Object.assign({}, saved.memory, { rooms: { [room.name]: {} } });
             cpuTier.reset();
             repaired.length = 0;
+            tower.resetRepairScan(); // 0226: an idle tower would sleep through the next band
             tower.run(mk());
             return repaired.join();
         };

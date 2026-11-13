@@ -35,6 +35,8 @@ detalhe.
 
 | #    | Feature | Status | Notas |
 |------|---------|--------|-------|
+| 0226 | [Torres ociosas dormem](features/0226-tower-idle-sleep/spec.md) | done (local) | ARK-358, 2026-11-13: torre sem alvo pula as varreduras por `tower.idleSleepTicks` (5); hostil visto pela intel acorda na hora. |
+| 0225 | [Gravar a Memory 1 tick em N](features/0225-memory-flush-cadence/spec.md) | done (local) | ARK-358, 2026-11-13: `RawMemory._parsed` só 1 tick em `memory.flushEvery` (5); spawn, terminal e mercado gravam no próprio tick; tick pulado mantém o heap pelo carimbo `flushedAt`. Reset global perde até 4 ticks. |
 | 0224 | [Caminho dos looters checa muralhas](features/0224-loot-route-walls/spec.md) | done (local) | 2026-11-12: plano revogado quando uma sala vista depois da busca tem muralha no caminho; obstáculos no heap para buscas sem visão; volta ao caminho evita tile de saída. Regressão da 0221 (looters presos em W5N48). |
 | 0223 | [Memory.stats em segmento](features/0223-stats-segment/spec.md) | done (local) | ARK-354, 2026-11-10: stats fora da serialização por tick, segmento 99 ~1x/min, exporter com fallback. Procedimento em `docs/exporter-deploy.md`. |
 | 0222 | [Reduzir CPU fixa](features/0222-fixed-cpu-cut/spec.md) | done (local) | ARK-352, 2026-11-10: caches de observer/builder/renewal e retenção de swing/experiments. Meta de 1,0 CPU/tick não atingida no código (estimativa 0,12–0,48); itens descartados em `notes.md`. |

@@ -21355,3 +21355,107 @@ require("./simulationLabCases")(PROJECT, assert);
 }
 // END 0223
 
+// BEGIN 0225
+{
+    const memory0225 = require(path.join(PROJECT, "src/utils/memory"));
+    const flush0225 = require(path.join(PROJECT, "src/utils/memoryFlush"));
+    const meter0225 = require(path.join(PROJECT, "src/utils/intentMeter"));
+    const saved0225 = { memory: global.Memory, parsed: RawMemory._parsed, time: Game.time };
+    // one tick as the engine runs it: no _parsed before the loop, flushed if set after it
+    const tick0225 = (fn) => { RawMemory._parsed = undefined; memory0225.wrap(fn || (() => {})); return !!RawMemory._parsed; };
+    try {
+        memory0225.reset();
+        global.Memory = { settings: {}, creeps: {}, rooms: {}, structures: {} };
+        Game.time = 900001;
+        const flushed0225 = [];
+        for (let i = 0; i < 11; i++) { flushed0225.push(tick0225(() => { Memory.counter = i; }) ? 1 : 0); Game.time += 1; }
+        assert(flushed0225.join("") === "10000100001" && Memory.counter === 10 && Memory.flushedAt === Game.time - 1,
+            "0225: Memory is handed to the engine once per flushEvery");
+
+        const quiet0225 = tick0225(); Game.time += 1;
+        const market0225 = tick0225(() => flush0225.request()); Game.time += 1;
+        const proto0225 = { spawnCreep: (body, name, opts) => OK, harvest: () => OK };
+        meter0225.wrap(proto0225, "spawnCreep", "spawn.spawnCreep");
+        meter0225.wrap(proto0225, "harvest", "creep.harvest");
+        const dry0225 = tick0225(() => { proto0225.spawnCreep([], "a", { dryRun: true }); proto0225.harvest(); }); Game.time += 1;
+        const spawn0225 = tick0225(() => proto0225.spawnCreep([], "a", {})); Game.time += 1;
+        meter0225.drain();
+        assert(!quiet0225 && market0225 && !dry0225 && spawn0225,
+            "0225: a spawn or market action forces the flush on its tick");
+
+        Memory.settings.memory = { flushEvery: 1 };
+        const every0225 = [];
+        for (let i = 0; i < 3; i++) { every0225.push(tick0225()); Game.time += 1; }
+        delete Memory.settings.memory;
+        assert(every0225.every(Boolean), "0225: flushEvery 1 keeps the per-tick flush");
+
+        // two unflushed ticks, then the script misses a tick: the stored copy is older
+        tick0225(() => { Memory.counter = 50; }); Game.time += 1;
+        const heap0225 = Memory;
+        const stored0225 = JSON.parse(JSON.stringify(heap0225));
+        tick0225(() => { Memory.counter = 51; });
+        Game.time += 2;
+        global.Memory = stored0225;
+        const kept0225 = tick0225();
+        assert(Memory === heap0225 && Memory.counter === 51 && kept0225,
+            "0225: a skipped tick keeps the newer heap Memory when nobody else wrote");
+
+        Game.time += 2;
+        const other0225 = JSON.parse(JSON.stringify(Memory));
+        other0225.flushedAt = Game.time - 1; other0225.counter = 77;
+        global.Memory = other0225;
+        const adopted0225 = tick0225();
+        assert(Memory === other0225 && Memory.counter === 77 && adopted0225,
+            "0225: a Memory written by another global replaces the heap copy");
+    } finally {
+        memory0225.reset();
+        global.Memory = saved0225.memory;
+        RawMemory._parsed = saved0225.parsed;
+        Game.time = saved0225.time;
+    }
+}
+// END 0225
+
+// BEGIN 0226
+{
+    const tower0226 = require(path.join(PROJECT, "src/structures/tower"));
+    const damaged0226 = require(path.join(PROJECT, "src/utils/damagedStructures"));
+    const saved0226 = { memory: global.Memory, time: Game.time, sorted: damaged0226.sorted };
+    try {
+        global.Memory = { settings: {}, rooms: { TS26: {} }, creeps: {}, structures: {} };
+        let scans0226 = 0;
+        damaged0226.sorted = () => { scans0226++; return []; };
+        const room0226 = { name: "TS26", find: () => [] };
+        const attacked0226 = [];
+        const mk0226 = (id) => ({ id, room: room0226, pos: new RoomPosition(10, 10, "TS26"), structureType: STRUCTURE_TOWER, my: true,
+            store: { energy: 1000, getCapacity: () => 1000 }, repair: () => OK, heal: () => OK,
+            attack: (t) => { attacked0226.push(t.id); return OK; }, rangedMassAttack: () => OK });
+        const run0226 = (id) => { const before = scans0226; tower0226.run(mk0226(id)); return scans0226 - before; };
+        tower0226.resetRepairScan();
+        Game.time = 910000;
+        const looks0226 = [];
+        for (let i = 0; i < 7; i++) { looks0226.push(run0226("t26a")); Game.time += 1; }
+        assert(looks0226.join("") === "1000010", "0226: an idle tower skips its scans for idleSleepTicks");
+
+        tower0226.resetRepairScan();
+        run0226("t26b"); Game.time += 1;
+        Memory.rooms.TS26.enemies = 1;
+        const woke0226 = run0226("t26b"); Game.time += 1;
+        delete Memory.rooms.TS26.enemies;
+        assert(woke0226 === 1, "0226: a hostile seen by intel wakes a sleeping tower at once");
+
+        tower0226.resetRepairScan();
+        Memory.settings.tower = { idleSleepTicks: 0 };
+        const always0226 = [];
+        for (let i = 0; i < 3; i++) { always0226.push(run0226("t26c")); Game.time += 1; }
+        delete Memory.settings.tower;
+        assert(always0226.join("") === "111", "0226: idleSleepTicks 0 keeps the per-tick scan");
+    } finally {
+        damaged0226.sorted = saved0226.sorted;
+        tower0226.resetRepairScan();
+        global.Memory = saved0226.memory;
+        Game.time = saved0226.time;
+    }
+}
+// END 0226
+

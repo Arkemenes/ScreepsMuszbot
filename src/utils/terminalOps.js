@@ -19,6 +19,9 @@ const terminalMessenger = require("./terminalMessenger");
 const terminalRouting = require("./terminalRouting");
 const hostiles = require("./hostiles");
 const cpuTier = require("./cpuTier");
+const memoryFlush = require("./memoryFlush");
+// ROADMAP 0225: an accepted market call is bookkeeping a global reset must not lose
+const persisted = (status) => { if (status === OK) memoryFlush.request(); return status; };
 
 const FINAL_STATES = ["completed", "failed", "cancelled", "forfeited"];
 
@@ -679,7 +682,7 @@ function executeDeal(op, target, selected) {
     op.lastDealQuantity = candidate.quantity;
     op.lastDealTick = Game.time;
     const creditsBefore = Game.market.credits;
-    const status = Game.market.deal(candidate.order.id, candidate.quantity, op.sourceRoom);
+    const status = persisted(Game.market.deal(candidate.order.id, candidate.quantity, op.sourceRoom));
     if (status === OK && !op.marketOnly) claimTerminal(op.sourceRoom);
     if (status === OK && op.kind === "buy") marketAccounting.debit(candidate.order.price * candidate.quantity, creditsBefore);
     op.lastDealStatus = status;
@@ -897,7 +900,7 @@ function cancelListingForDeal(op) {
     }
     if (!op.marketOrderId) return true;
     if (typeof Game.market.cancelOrder !== "function") { op.error = "cancelOrder indisponível"; return false; }
-    const status = Game.market.cancelOrder(op.marketOrderId);
+    const status = persisted(Game.market.cancelOrder(op.marketOrderId));
     if (status !== OK) { op.error = "cancelOrder retornou " + status; return false; }
     op.pendingListingCancel = { id: op.marketOrderId, tick: Game.time };
     touch(op, "cancellingListing");
@@ -1017,7 +1020,7 @@ function listResidualNow(op, target) {
         if (op.kind === "buy" && liveOrder.price + ((op.orderFeesRemaining || 0) + (op.cancelledListingFees || 0) + fee) /
             Math.max(1, orderAmount(liveOrder) + extended) > op.limit) { op.error = "extensão excede limite efetivo"; touch(op, "listed"); return; }
         const beforeCredits = Game.market.credits, totalBefore = liveOrder.totalAmount || 0, remainingBefore = orderAmount(liveOrder);
-        const status = typeof Game.market.extendOrder === "function" ? Game.market.extendOrder(op.marketOrderId, extended) : ERR_INVALID_ARGS;
+        const status = typeof Game.market.extendOrder === "function" ? persisted(Game.market.extendOrder(op.marketOrderId, extended)) : ERR_INVALID_ARGS;
         if (status === OK) {
             op.pendingExtension = { amount: extended, tick: Game.time, totalBefore, remainingBefore };
             if (op.listingPolicyManaged) op.listingLifecycle.pending = { kind: "extend", tick: Game.time, total: totalBefore, amount: extended };
@@ -1061,7 +1064,7 @@ function listResidualNow(op, target) {
             return;
         }
         const before = Game.market.credits;
-        changed = typeof Game.market.changeOrderPrice === "function" ? Game.market.changeOrderPrice(op.marketOrderId, price) : null;
+        changed = typeof Game.market.changeOrderPrice === "function" ? persisted(Game.market.changeOrderPrice(op.marketOrderId, price)) : null;
         if (changed === OK) {
             if (op.listingPolicyManaged) op.listingLifecycle.pending = { kind: "reprice", tick: Game.time, price };
             chargeMarketFee(op, delta, before); op.listedPrice = price; op.repriceTick = Game.time; touch(op, "listed"); return;
@@ -1088,7 +1091,7 @@ function listResidualNow(op, target) {
         op.error = "listing do mesmo recurso sendo confirmada"; touch(op, "waiting"); return;
     }
     const creditsBefore = Game.market.credits;
-    const status = Game.market.createOrder({ type: op.kind === "buy" ? ORDER_BUY : ORDER_SELL, resourceType: op.resourceType, price, totalAmount: op.remaining, roomName: target.name });
+    const status = persisted(Game.market.createOrder({ type: op.kind === "buy" ? ORDER_BUY : ORDER_SELL, resourceType: op.resourceType, price, totalAmount: op.remaining, roomName: target.name }));
     if (status === OK) chargeMarketFee(op, fee, creditsBefore);
     if (status !== OK) { op.error = "createOrder retornou " + status; touch(op, "waiting"); return; }
     op.marketOrderId = null; op.listedPrice = price; op.listedAmount = op.remaining; op.listedTick = Game.time; op.repriceTick = Game.time; touch(op, "listing");
@@ -1205,7 +1208,7 @@ function maintainListing(op) {
     const finished = order.remainingAmount === 0 && op.remaining === 0 && !active(op) &&
         !Object.values(memory().operations).some((other) => other.parentId === op.id && active(other));
     if (finished && config.get("listingPolicy.cancelFinished", true)) {
-        const code = typeof Game.market.cancelOrder === "function" ? Game.market.cancelOrder(op.marketOrderId) : ERR_INVALID_ARGS;
+        const code = typeof Game.market.cancelOrder === "function" ? persisted(Game.market.cancelOrder(op.marketOrderId)) : ERR_INVALID_ARGS;
         if (code === OK) state.pending = { kind: "cancel", tick: Game.time, reason: "finished" };
         return;
     }
@@ -2166,7 +2169,7 @@ function cancel(id) {
         if (state.cancelConfirmed) { delete op.marketOrderId; delete op.cancelRequested; }
         else {
             if (state.pending || state.halted) return result(false, "listing com pendência ou alteração externa; cancelamento suspenso");
-            const status = typeof Game.market.cancelOrder === "function" ? Game.market.cancelOrder(op.marketOrderId) : ERR_INVALID_ARGS;
+            const status = typeof Game.market.cancelOrder === "function" ? persisted(Game.market.cancelOrder(op.marketOrderId)) : ERR_INVALID_ARGS;
             if (status !== OK) return result(false, "cancelOrder retornou " + status);
             state.pending = { kind: "cancel", tick: Game.time, reason: op.listingCancelReason || "requested" };
             op.cancelRequested = true;
@@ -2175,7 +2178,7 @@ function cancel(id) {
     }
     if (op.haulerName && Game.creeps && Game.creeps[op.haulerName] && storeValue(Game.creeps[op.haulerName].store, op.resourceType) > 0) { op.cancelRequested = true; op.error = "carga já retirada; aguardando recuperação"; touch(op, "recovering"); return result(true, id); }
     if (op.marketOrderId && Game.market && typeof Game.market.cancelOrder === "function") {
-        const status = Game.market.cancelOrder(op.marketOrderId);
+        const status = persisted(Game.market.cancelOrder(op.marketOrderId));
         if (status !== OK && Game.market.orders && Game.market.orders[op.marketOrderId]) {
             op.error = "cancelOrder retornou " + status;
             return result(false, op.error);

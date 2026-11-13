@@ -252,6 +252,10 @@ const defaults = {
         mopUpRange: 10,
     },
     tower: {
+        // ROADMAP 0226: a tower that found no hostile, no injured creep and nothing to repair
+        // skips its scans for this many ticks (heap); a hostile seen by intel wakes it at
+        // once. 0 or 1 = look every tick.
+        idleSleepTicks: 5,
         // ROADMAP 0072 (user-specified, unified tower/builder repair
         // tiering): how much of the TOWER'S OWN energy is required before
         // it'll spend on a repair target of a given tier - stricter for a
@@ -1316,6 +1320,16 @@ const defaults = {
     energyLedger: {
         windowTicks: 60,
         observeWork: true,
+    },
+    // ROADMAP 0225 (utils/memoryFlush): Memory goes to the engine one tick in flushEvery
+    // (1 = every tick, the old behaviour); an OK intent in flushIntents or an accepted
+    // market call flushes on its own tick. A global reset loses at most flushEvery - 1 ticks.
+    memory: {
+        flushEvery: 5,
+        flushIntents: [
+            "spawn.spawnCreep", "terminal.send", "nuker.launchNuke", "controller.activateSafeMode",
+            "controller.unclaim", "creep.claimController", "lab.boostCreep", "lab.unboostCreep",
+        ],
     },
     stats: {
         // main.js cpuReport: warm intervals after which the bot prints its own CPU report once

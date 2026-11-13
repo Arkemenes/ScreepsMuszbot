@@ -13,6 +13,25 @@ let healingTargets = {};
 let peaceRepairCounts = {};
 // ARK-116: highest tower energy ratio per room that found nothing to repair this tick
 let noRepairAt = {};
+// ROADMAP 0226: tower id -> first tick it looks again after finding nothing to do (heap)
+const sleepUntil = {};
+
+// A tower that found no hostile, no injured creep and nothing to repair skips its scans for
+// tower.idleSleepTicks. Intel refreshes enemies/defenseActive of an owned room every tick,
+// so a hostile wakes the room's towers on the tick it is seen.
+function asleep(tower) {
+    const until = sleepUntil[tower.id];
+    if (until === undefined) return false;
+    if (Game.time >= until || until - Game.time > idleSleepTicks()) { delete sleepUntil[tower.id]; return false; }
+    const roomMemory = Memory.rooms && Memory.rooms[tower.room.name];
+    if (roomMemory && (roomMemory.enemies > 0 || roomMemory.defenseActive)) { delete sleepUntil[tower.id]; return false; }
+    return true;
+}
+
+function idleSleepTicks() {
+    const configured = Number(config.get("tower.idleSleepTicks", 5));
+    return Number.isFinite(configured) ? Math.max(0, Math.floor(configured)) : 0;
+}
 
 const hostilePartPriority = {
     [HEAL]: 0,
@@ -249,6 +268,7 @@ function isPeaceful(room) {
 var tower = {
     /** @param {Structure} tower **/
     run: function (tower) {
+        if (asleep(tower)) return;
         const hostileTarget = findHostileTarget(tower);
         if (hostileTarget) {
             if (countNearbyHostiles(tower) >= 2) {
@@ -280,6 +300,9 @@ var tower = {
             if (peaceful) peaceRepairCounts[tower.room.name] = (peaceRepairCounts[tower.room.name] || 0) + 1;
             tower.repair(repairTarget);
             energyLedger.creditTower(tower, "towerRepair", repairTarget);
+        } else {
+            const ticks = idleSleepTicks();
+            if (ticks > 1) sleepUntil[tower.id] = Game.time + ticks;
         }
     },
 };
@@ -287,6 +310,7 @@ var tower = {
 // Drops the shared heap scan of damaged structures (tests build a fresh room per case).
 tower.resetRepairScan = function () {
     damaged.reset();
+    for (const id in sleepUntil) delete sleepUntil[id];
 };
 
 module.exports = tower;

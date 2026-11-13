@@ -2,11 +2,15 @@
 
 // Kept at module scope so the reference survives between ticks - that is what
 // lets us skip the (expensive) Memory JSON.parse on consecutive ticks.
+const memoryFlush = require("./memoryFlush");
+
 let memory;
 let tick;
 
 module.exports = {
     wrap(fn) {
+        // the engine serializes on its own when it parsed Memory this tick
+        let force = false;
         if (tick && tick + 1 === Game.time && memory) {
             // Skip the server's default Memory deserialization and reuse last
             // tick's object. `global.Memory =` (not bare `Memory =`) so this
@@ -14,7 +18,18 @@ module.exports = {
             delete global.Memory;
             global.Memory = memory;
         } else {
-            memory = Memory;
+            const parsed = Memory;
+            force = true;
+            // ROADMAP 0225: after a skipped tick the heap copy is newer than the stored
+            // one (unflushed ticks) unless another global wrote in between - the stamp
+            // of the last flush tells the two apart.
+            if (memory && tick && tick < Game.time && memory.flushedAt !== undefined &&
+                parsed && parsed.flushedAt === memory.flushedAt) {
+                delete global.Memory;
+                global.Memory = memory;
+            } else {
+                memory = parsed;
+            }
         }
 
         tick = Game.time;
@@ -24,23 +39,27 @@ module.exports = {
 
         fn();
 
-        // there are two ways of saving Memory with different advantages and disadvantages
-        // 1. RawMemory.set(JSON.stringify(Memory));
-        // + ability to use custom serialization method
-        // - you have to pay for serialization
-        // - unable to edit Memory via Memory watcher or console
-        // 2. RawMemory._parsed = Memory;
-        // - undocumented functionality, could get removed at any time
-        // + the engine performs serialization after our loop; its cost is
-        //   still charged and is outside the final in-script getUsed reading
-        // + maintain full functionality including Memory watcher and console
-
         if (tick % 10000 == 0) {
             global.GCStructureMemory();
         }
 
-        // this implementation uses the undocumented way of saving Memory
-        RawMemory._parsed = Memory;
+        // RawMemory._parsed = Memory is the undocumented way of saving: the engine
+        // serializes it after our loop (charged, outside the in-script getUsed) and the
+        // Memory watcher/console keep working. ROADMAP 0225: one tick in
+        // memory.flushEvery, or when an action asked for it (utils/memoryFlush).
+        if (memoryFlush.due(force)) {
+            Memory.flushedAt = Game.time;
+            RawMemory._parsed = Memory;
+            memoryFlush.done();
+        } else if (RawMemory._parsed) {
+            RawMemory._parsed = undefined;
+        }
+    },
+    // test hook: forget the heap copy, as a global reset does
+    reset() {
+        memory = undefined;
+        tick = undefined;
+        memoryFlush.reset();
     },
 };
 
