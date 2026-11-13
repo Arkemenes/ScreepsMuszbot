@@ -259,6 +259,9 @@ global.RawMemory = {
     get: () => JSON.stringify(Memory),
 };
 global.Memory = { creeps: {}, rooms: {}, structures: {} };
+// ROADMAP 0227: the cases written before the governor pin the per-band shed (a 5000 bucket
+// is "normal, nothing shed" for them); the 0227 block tests the governor itself
+require(path.join(PROJECT, "src/utils/cpuTier")).forceGovernor(false);
 // The suite changes room state and advances one tick at a time: roomNeeds must recompute each
 // tick here (the in-game default keeps it needs.cacheTicks ticks; it has its own test below).
 require(path.join(PROJECT, "src/utils/config")).defaults.needs.cacheTicks = 1;
@@ -21458,4 +21461,57 @@ require("./simulationLabCases")(PROJECT, assert);
     }
 }
 // END 0226
+
+// BEGIN 0227
+{
+    const tier0227 = require(path.join(PROJECT, "src/utils/cpuTier"));
+    const config0227 = require(path.join(PROJECT, "src/utils/config"));
+    const meter0227 = require(path.join(PROJECT, "src/utils/cpuMeter"));
+    const saved0227 = { memory: global.Memory, time: Game.time, bucket: Game.cpu.bucket, limit: Game.cpu.limit, snapshot: meter0227.snapshot };
+    const at0227 = (bucket) => { Game.cpu.bucket = bucket; Game.time += 1; tier0227.reset(); return tier0227; };
+    try {
+        global.Memory = { settings: {}, creeps: {}, rooms: {}, structures: {} };
+        Game.cpu.limit = 20;
+        tier0227.forceGovernor(null);
+        const p0227 = [500, 2000, 3000, 5500, 8000, 9000].map((b) => at0227(b).pressure());
+        assert(p0227.join() === "1,1,1,0.5,0,0", "0227: pressure falls from 1 at floorBucket to 0 at relaxBucket");
+
+        const base0227 = config0227.get("needs.cacheTicks", 10);
+        const shed0227 = [2000, 5500, 8000].map((b) => at0227(b).scaled("needs.cacheTicks", 10));
+        const budget0227 = at0227(5500).scaled("craft.policyCpuPerTick", 1) / config0227.get("craft.policyCpuPerTick", 1);
+        assert(shed0227[0] === 3 * base0227 && shed0227[1] === 2 * base0227 && shed0227[2] === base0227 &&
+            Math.abs(budget0227 - 1 / 1.5) < 1e-9,
+            "0227: shed factors apply in proportion to the pressure");
+
+        const full0227 = at0227(9800);
+        assert(full0227.band() === "full" && full0227.scaled("craft.scanInterval", 300) === config0227.get("craft.scanInterval", 300) / 2,
+            "0227: the full band keeps its boost");
+
+        meter0227.snapshot = () => ({ used: 25 });
+        const climb0227 = () => {
+            tier0227.reset();
+            Game.cpu.bucket = 2000; Game.time += 1;
+            const first = tier0227.band();
+            Game.cpu.bucket = 3400; Game.time += 1;
+            return first + ">" + tier0227.band() + ":" + tier0227.runs(2);
+        };
+        const governed0227 = climb0227();
+        Memory.settings.cpu = { governor: { enabled: false } };
+        const legacy0227 = climb0227();
+        const legacyShed0227 = at0227(5500).scaled("needs.cacheTicks", 10);
+        delete Memory.settings.cpu;
+        assert(governed0227 === "low>normal:true" && legacy0227 === "low>low:false",
+            "0227: the low band is left by the bucket alone, tier 2 back with it");
+        assert(legacyShed0227 === base0227, "0227: governor off restores the per-band shed");
+    } finally {
+        meter0227.snapshot = saved0227.snapshot;
+        tier0227.forceGovernor(false);
+        tier0227.reset();
+        global.Memory = saved0227.memory;
+        Game.time = saved0227.time;
+        Game.cpu.bucket = saved0227.bucket;
+        Game.cpu.limit = saved0227.limit;
+    }
+}
+// END 0227
 

@@ -45,6 +45,9 @@ function raw(bucket, t) {
 // sawtooth on 2026-10-24, then 2750..3250 once critical was gated). No published window =
 // stay put. Moving down is never held.
 function headroomAllowsExit(from) {
+    // ROADMAP 0227: with the governor the load comes back gradually above the low edge,
+    // so leaving the low band no longer needs the measured headroom
+    if (from === "low" && governorEnabled()) return true;
     const hConfig = config.get("cpu.bands.exitHeadroom", null);
     if (hConfig === null || hConfig === undefined) return true;
     let h;
@@ -77,6 +80,35 @@ function band() {
     if (from && BANDS.indexOf(current) > BANDS.indexOf(from) && !headroomAllowsExit(from)) current = from;
     bandTick = Game.time;
     return current;
+}
+
+// ROADMAP 0227: continuous governor. pressure() is how hard cpu.shed applies this tick:
+// 1 at or under cpu.governor.floorBucket (and always in the critical band), 0 at or above
+// cpu.governor.relaxBucket, linear in between. The demand then settles at the limit on
+// some bucket between the two instead of flipping between a shed and an unshed band.
+let governorForced = null; // test hook: the older smoke cases pin the per-band behaviour
+function governorEnabled() {
+    if (governorForced !== null) return governorForced;
+    return config.get("cpu.governor.enabled", true) !== false;
+}
+function forceGovernor(value) {
+    governorForced = value === null || value === undefined ? null : !!value;
+    pressureTick = -1;
+}
+
+let pressureTick = -1;
+let pressureValue = 0;
+function pressure() {
+    if (pressureTick === Game.time) return pressureValue;
+    pressureTick = Game.time;
+    const b = band();
+    if (!governorEnabled()) return (pressureValue = b === "critical" || b === "low" ? 1 : 0);
+    if (b === "critical") return (pressureValue = 1);
+    const floor = Number(config.get("cpu.governor.floorBucket", 3000)) || 0;
+    const relax = Number(config.get("cpu.governor.relaxBucket", 8000)) || 0;
+    const bucket = Game.cpu.bucket;
+    if (!(relax > floor)) return (pressureValue = bucket < floor ? 1 : 0);
+    return (pressureValue = Math.max(0, Math.min(1, (relax - bucket) / (relax - floor))));
 }
 
 function level() {
@@ -123,10 +155,13 @@ function allows(label) {
 function scaled(key, fallback) {
     const value = config.get(key, fallback);
     const b = band();
-    if (b === "normal") return value;
+    const p = b === "full" ? 0 : pressure();
+    if (b !== "full" && p === 0) return value;
     const r = rule(b === "full" ? "boost" : "shed", key);
-    const factor = r && Number(r.factor);
+    let factor = r && Number(r.factor);
     if (!(factor > 0) || !(Number(value) > 0)) return value;
+    // ROADMAP 0227: the shed factor grows with the pressure (1 at none, the rule's at full)
+    if (b !== "full") factor = 1 + (factor - 1) * p;
     const grow = (b === "full") === (r.kind === "budget");
     if (r.kind === "budget") return grow ? value * factor : value / factor;
     return grow ? Math.max(1, Math.round(value * factor)) : Math.max(1, Math.round(value / factor));
@@ -146,6 +181,7 @@ function skippedNow() {
 function reset() {
     current = null; bandTick = -1; skipped = {}; skippedTick = -1;
     allowsTick = -1; allowsCache = Object.create(null);
+    pressureTick = -1; pressureValue = 0;
 }
 
-module.exports = { band, level, runs, tierOf, allows, scaled, skip, skippedNow, reset, BANDS };
+module.exports = { band, level, runs, tierOf, allows, scaled, skip, skippedNow, reset, pressure, forceGovernor, BANDS };

@@ -1132,6 +1132,11 @@ const defaults = {
         // average this far under the limit (covers the ~2.65 CPU residual and Tier 2 load);
         // per-band map or scalar number; null turns the gate off
         bands: { critical: 1000, low: 3000, full: 9500, hysteresis: 250, exitHeadroom: { critical: 3, low: 5, default: 3 } },
+        // ROADMAP 0227 (utils/cpuTier.pressure): cpu.shed applies in proportion to the bucket,
+        // full at floorBucket and none at relaxBucket, in the low and normal bands alike; the
+        // low band is then left by the bucket alone (no exitHeadroom). enabled: false brings
+        // the per-band on/off back.
+        governor: { enabled: true, floorBucket: 3000, relaxBucket: 8000 },
         // tier per guard() label prefix: critical runs T0, low T0-1, normal T0-2, full T0-3.
         // A label missing here runs as T0 (never switched off by omission).
         tiers: {

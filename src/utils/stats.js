@@ -50,6 +50,7 @@ function hangActivities(stats, previous) {
 function publishBand(cpu) {
     cpu.band = cpuTier.band();
     cpu.bandLevel = cpuTier.level();
+    cpu.pressure = Math.round(cpuTier.pressure() * 1000) / 1000; // ROADMAP 0227
     cpu.skipped = cpuTier.skippedNow();
 }
 
