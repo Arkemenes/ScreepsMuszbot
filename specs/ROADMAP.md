@@ -35,6 +35,7 @@ detalhe.
 
 | #    | Feature | Status | Notas |
 |------|---------|--------|-------|
+| 0228 | [Hauler prioriza essentialConsumer antes de roomLootJob](features/0228-hauler-essential-before-loot/spec.md) | done | ARK-372, 2026-11-18: `roles/hauler.js` prioriza energia para `hasEssentialConsumer` antes de iniciar ou manter `roomLootJob` vazio, evitando travamento de fallback hauler em tombstones (W7N49). |
 | 0227 | [Governor contínuo de CPU](features/0227-cpu-governor/spec.md) | done (local) | ARK-358, 2026-11-13: `cpuTier.pressure()` aplica `cpu.shed` em proporção ao bucket (3000 → 8000) nas faixas `low` e `normal`; sair da `low` não exige mais `exitHeadroom`. |
 | 0226 | [Torres ociosas dormem](features/0226-tower-idle-sleep/spec.md) | done (local) | ARK-358, 2026-11-13: torre sem alvo pula as varreduras por `tower.idleSleepTicks` (5); hostil visto pela intel acorda na hora. |
 | 0225 | [Gravar a Memory 1 tick em N](features/0225-memory-flush-cadence/spec.md) | done (local) | ARK-358, 2026-11-13: `RawMemory._parsed` só 1 tick em `memory.flushEvery` (5); spawn, terminal e mercado gravam no próprio tick; tick pulado mantém o heap pelo carimbo `flushedAt`. Reset global perde até 4 ticks. |

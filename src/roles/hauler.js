@@ -1963,6 +1963,17 @@ var hauler = {
         // holding, then dump it all in storage - before anything else below
         // gets a look in, same as the mineralJob commitment right after.
         if (creep.memory.lootJob) {
+            // ROADMAP 0228: if nothing has been picked up yet and an essential
+            // consumer needs energy we can actually load, drop the loot errand
+            // so a fallback/sole hauler doesn't starve spawns/extensions.
+            if (creep.store.getUsedCapacity() === 0 && hasEssentialConsumer(creep.room)) {
+                const src = pickLoad(creep);
+                if (src) {
+                    clearLootJob(creep);
+                    loadEnergy(creep, src);
+                    return;
+                }
+            }
             cpuMeter.span("hauler.runLootJob", () => runLootJob(creep));
             return;
         }
@@ -2067,7 +2078,7 @@ var hauler = {
             // the tank's empty - already carrying energy rules out starting
             // a fresh lootJob mid-trip (runLootJob commits to finishing one
             // it's already on, same as the rest of this file's job idiom).
-            if (creep.store.getUsedCapacity() === 0) {
+            if (creep.store.getUsedCapacity() === 0 && !(src && hasEssentialConsumer(creep.room))) {
                 const loot = roomLootJob(creep.room);
                 if (loot && assignLootJob(creep, loot)) {
                     cpuMeter.span("hauler.runLootJob", () => runLootJob(creep));

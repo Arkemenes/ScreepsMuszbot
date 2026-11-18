@@ -21515,3 +21515,97 @@ require("./simulationLabCases")(PROJECT, assert);
 }
 // END 0227
 
+// --- 0228: hauler prioritizes essentialConsumer over roomLootJob ---
+{
+    const hauler0228 = require("../src/roles/hauler");
+    const tomb0228 = {
+        id: "tomb0228",
+        pos: new RoomPosition(26, 30, "W7N49_0228"),
+        store: mineralStore({ energy: 582, GO: 95 }, 0),
+    };
+    const storage0228 = Object.assign(new RoomObject(), {
+        id: "storage0228",
+        structureType: STRUCTURE_STORAGE,
+        my: true,
+        pos: new RoomPosition(13, 4, "W7N49_0228"),
+        store: mineralStore({ energy: 200000 }, 800000),
+    });
+    const spawn0228 = Object.assign(new RoomObject(), {
+        id: "spawn0228",
+        structureType: STRUCTURE_SPAWN,
+        my: true,
+        pos: new RoomPosition(15, 12, "W7N49_0228"),
+        store: mineralStore({ energy: 0 }, 300),
+    });
+    REG[tomb0228.id] = tomb0228;
+    REG[storage0228.id] = storage0228;
+    REG[spawn0228.id] = spawn0228;
+    const room0228 = {
+        name: "W7N49_0228",
+        storage: storage0228,
+        terminal: null,
+        energyAvailable: 0,
+        energyCapacityAvailable: 300,
+        find: (type) => {
+            if (type === FIND_TOMBSTONES) return [tomb0228];
+            if (type === FIND_MY_STRUCTURES || type === FIND_STRUCTURES) return [storage0228, spawn0228];
+            return [];
+        },
+    };
+    function capacityStore0228(resources, capacity) {
+        return Object.assign(
+            Object.create({
+                getFreeCapacity(r) { return capacity - _.sum(_.values(this)); },
+                getUsedCapacity(r) { return r ? (this[r] || 0) : _.sum(_.values(this)); },
+            }),
+            resources
+        );
+    }
+    const makeHauler0228 = (name, mem, res) => {
+        const c = Object.assign(new Creep(), {
+            name,
+            pos: new RoomPosition(17, 12, "W7N49_0228"),
+            room: room0228,
+            memory: Object.assign({ role: "hauler" }, mem),
+            store: capacityStore0228(res || {}, 100),
+        });
+        c.pos.inRangeTo = () => false;
+        c.moveTo = () => OK;
+        c.withdraw = () => ERR_NOT_IN_RANGE;
+        c.pickup = () => ERR_NOT_IN_RANGE;
+        c.transfer = () => ERR_NOT_IN_RANGE;
+        return c;
+    };
+
+    Game.time++;
+    const c1 = makeHauler0228("h0228_1", {});
+    hauler0228.run(c1);
+    assert(
+        !c1.memory.lootJob && c1.memory.loadTarget === storage0228.id,
+        "0228: empty hauler prioritizes essentialConsumer over roomLootJob"
+    );
+
+    Game.time++;
+    const c2 = makeHauler0228("h0228_2", {
+        lootJob: { fromId: tomb0228.id, toId: storage0228.id, dropped: false, resourceType: RESOURCE_ENERGY },
+    });
+    hauler0228.run(c2);
+    assert(
+        !c2.memory.lootJob && c2.memory.loadTarget === storage0228.id,
+        "0228: empty hauler drops unloaded lootJob when essentialConsumer needs energy"
+    );
+
+    Game.time++;
+    const c3 = makeHauler0228(
+        "h0228_3",
+        { lootJob: { fromId: tomb0228.id, toId: storage0228.id, dropped: false, resourceType: RESOURCE_ENERGY } },
+        { GO: 95 }
+    );
+    hauler0228.run(c3);
+    assert(
+        !!c3.memory.lootJob && !c3.memory.loadTarget,
+        "0228: loaded lootJob finishes delivery even with essentialConsumer"
+    );
+}
+// END 0228
+
