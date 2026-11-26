@@ -27,7 +27,7 @@ e confirmação no Grafana externo pendentes (sem acesso nesta sessão).
 # 0105 concluído: paridade de entrega do miner com a cascata e os thresholds de torre do hauler.
 
 
-O índice local das features; o Linear é a fonte de verdade das tarefas. Uma linha por feature. `specs/features/NNNN-*/` tem o
+O índice local das features; o Paperclip (projeto `ScreepsMuszbot`, `MUS-*`) é a fonte de verdade das tarefas. Uma linha por feature. `specs/features/NNNN-*/` tem o
 detalhe.
 
 **Status:** `spec` (rascunho) · `ready` (revisada) · `planned` · `in-progress`

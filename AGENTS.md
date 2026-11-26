@@ -42,7 +42,8 @@ Create `specs/features/NNNN-name/` (next free number) and a `ROADMAP.md` row.
 ## Build
 
 `grunt` (`grunt-scripts/mergeFiles.js` + `module-concat`) bundles the `require`
-graph from `src/main.js` into `dist/main.js`. `dist/` is git-ignored.
+graph from `src/main.js` into `dist/main.js`. `dist/` and `Gruntfile.js` are
+git-ignored.
 
 ## Offline testing
 
@@ -50,20 +51,20 @@ graph from `src/main.js` into `dist/main.js`. `dist/` is git-ignored.
 `main.loop()` across several phases plus unit checks. It is the only test
 harness — keep it green and extend it.
 
-## Fluxo de trabalho (GitHub Issues/Projects + Git Flow + graphify)
+## Fluxo de trabalho (Paperclip + Git Flow + graphify + Alethe)
 
-- **Tarefas:** GitHub Issues + GitHub Projects (repositório `ScreepsMuszbot`) são a fonte de verdade de backlog e prioridades; GitHub Actions cuida do CI/CD. Antes de começar um trabalho, garanta que exista uma issue; atualize-a ao iniciar e feche-a ao concluir. Issues criadas por agentes entram no backlog do Project para revisão do usuário.
-- **Git Flow:** duas branches permanentes, `main` (produção/deploy) e `staging` (integração). Toda feature ou correção usa branch própria `feature/<issue>-<slug>` ou `fix/<issue>-<slug>` a partir de `staging`, com commits em português citando a issue. Nunca commitar direto em `main` nem em `staging`. Trabalho pronto, testado e revisado entra em `staging` (sem force-push; PR só se o responsável pedir); `main` só recebe `staging` quando autorizada para deploy.
-- **Estrutura do código:** quando existir `graphify-out/graph.json`, use `graphify query "<pergunta>"` (relações: `graphify path "A" "B"`; conceitos: `graphify explain "X"`) antes de varrer arquivos. Leia `graphify-out/GRAPH_REPORT.md` só para revisão ampla de arquitetura. Após alterar código, rode `graphify update .` (só AST, sem custo de API).
-- **Contexto e decisões:** a continuidade entre sessões fica no `ai-memory` v3.5.0 (`http://ai-memory:49374/mcp`, isolado por workspace/projeto); contexto e decisões duráveis ficam no vault Obsidian (`/data/syncthing-memory`: `30-Projetos/ScreepsMuszbot/` para o projeto, `90-AI/` para personas). Nunca grave segredos em issues, notas, grafo, memória ou commits.
-- **Orquestração:** o Cezar (workflows em `.ai/cezar/workflows/`) é o control plane; não invoque `orchestrate.py`. Revisão adversarial: o revisor deve ser de família de modelo diferente da do autor (ver `/opt/ai-policy/AGENTS.md`).
+- **Tarefas e gates (Paperclip):** o projeto `ScreepsMuszbot` no Paperclip (identificadores `MUS-*`, departamento Pessoal / Stella) é a fonte de verdade de tarefas e decisões. Toda tarefa de projeto segue dois gates com aprovação do dono: **Gate 1** (especificação/plano aprovado antes de implementar) e **Gate 2** (entrega revisada, testada, conferida de forma independente e enviada ao remoto antes de qualquer merge). Em dúvida, pare e pergunte; nunca assuma decisões do dono.
+- **Git Flow:** duas branches permanentes, `main` (produção/deploy) e `staging` (integração). Toda feature ou correção usa branch própria `feature/<tarefa>-<slug>` ou `fix/<tarefa>-<slug>` (ex.: `feature/MUS-287-arrumacao-repo`) a partir de `staging`, com commits em português citando o identificador `MUS-*`. Nunca commitar direto em `main` nem em `staging`, nem fazer force-push. O merge em `staging` só ocorre após aprovação no Gate 2; publicação em `main` exige cartão `PUBLICAR Arkemenes/ScreepsMuszbot <commit>` aprovado no Gate 2 (e segue `staging` → `main`, um branch por push).
+- **Orquestração e revisão (Alethe):** delegue unidades independentes e revisões a workers descartáveis via skill `alethe` (`python3 ~/.agents/skills/alethe/scripts/orchestrate.py`); trabalho pequeno, acoplado ou ambíguo fica com o agente principal. Todo código e entrega passa por revisão e conferência independente por modelo de **família diferente** da de quem escreveu (contra evidências em estado limpo da branch antes do Gate 2).
+- **Estrutura do código (`graphify`):** quando existir `graphify-out/graph.json` (gerado localmente; `graphify-out/*` é git-ignored), use `graphify query "<pergunta>"` (relações: `graphify path "A" "B"`; conceitos: `graphify explain "X"`) antes de varrer arquivos. Leia `graphify-out/GRAPH_REPORT.md` só para revisão ampla de arquitetura. Após alterar código, rode `graphify update .` (só AST, sem custo de API).
+- **Memória e continuidade:** a continuidade entre sessões fica no `ai-memory` v3.5.0 (`http://ai-memory:49374/mcp`, escopo configurado em `.ai-memory.toml`: `workspace = "default"`, `project = "ScreepsMuszbot"`). Decisões e contexto curado ficam no vault Obsidian (`/data/syncthing-memory`: `90-AI/Stella/` para a memória da agente e `30-Projetos/ScreepsMuszbot/` para o projeto), e o estado da tarefa em execução no documento `progresso` do Paperclip. Nunca grave segredos em issues, notas, grafo, memória ou commits.
 
 ## Live game data (Screeps API)
 
-The token in `.env` is **read-only** (query only). `tools/screeps-api.js` is a
-GET-only client that reads it (`SCREEPS_TOKEN`, `SCREEPS_HOST`,
-`SCREEPS_SHARD`; template in `.env.example`; `.env` is git-ignored). Never
-print, log or commit the token.
+The Screeps token is **read-only** (query only). `tools/screeps-api.js` is a
+GET-only client that reads `SCREEPS_TOKEN`, `SCREEPS_HOST`, and `SCREEPS_SHARD`
+from the Paperclip project environment or `.env` (template in `.env.example`;
+`.env` is git-ignored). Never print, log or commit the token.
 
 **When to query:** whenever live evidence matters — measuring CPU before and
 after a change, checking the bucket, confirming a deploy behaves as expected,
