@@ -18959,3 +18959,4 @@ require("./bootstrapStorageCases")(PROJECT, assert);
 require("./roomVisualCases")(PROJECT, assert);
 require("./terminalMessengerCases")(PROJECT, assert);
 require("./terminalRelayExecutionCases")(PROJECT, assert);
+require("./tokenPageCases")(PROJECT, assert);
