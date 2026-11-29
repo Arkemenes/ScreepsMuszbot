@@ -18959,3 +18959,7 @@ require("./bootstrapStorageCases")(PROJECT, assert);
 require("./roomVisualCases")(PROJECT, assert);
 require("./terminalMessengerCases")(PROJECT, assert);
 require("./terminalRelayExecutionCases")(PROJECT, assert);
+require("./tokenHelperCases")(PROJECT, assert).catch((error) => {
+    console.error("FAIL: token helper test", error);
+    process.exitCode = 1;
+});
