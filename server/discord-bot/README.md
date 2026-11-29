@@ -15,4 +15,4 @@ The Operator shows the new token in a private response. Save it when it appears.
 
 The Screeps service loads the companion `token-helper` mod. The Operator uses the existing internal CLI connection. The host supplies its existing local configuration and account links. `links.example.json` shows the shape of a fresh link store. Keep the live `links.json` in place when syncing the source.
 
-Administrators can optionally choose another player. The legacy full-access operation is available to admins as `/user token full`. An administrator also manages Discord account links with `/link set`.
+`create`, `list` and `revoke` always act on the Screeps account linked to whoever sends the command; there is no `user` option. The legacy full-access operation is available to admins as `/user token full`. An administrator also manages Discord account links with `/link set`.

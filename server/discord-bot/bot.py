@@ -1242,20 +1242,6 @@ TOKEN_VALUE_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I
 MASKED_TOKEN_RE = re.compile(r"(?:[0-9a-f]{8}|[*]{8})-([*]{4}-){3}[*]{12}", re.IGNORECASE)
 
 
-async def token_target_id(interaction: discord.Interaction, user: Optional[str]) -> str:
-    if user is None:
-        info = await linked_account_info(interaction)
-    else:
-        if not is_admin(interaction):
-            raise NotAdmin()
-        username = await resolve_target(interaction, user)
-        try:
-            info = await cli.call(js_user_info(username))
-        except CliError:
-            raise InvalidInput("Could not verify the requested Screeps account.") from None
-    return str(info["_id"])
-
-
 async def token_request(interaction: discord.Interaction, expression: str, action: str):
     try:
         return await cli.call(expression)
@@ -1279,12 +1265,11 @@ async def issue_token_reply(interaction: discord.Interaction, token, action: str
 
 class TokenCommands(BaseGroup, name="token", description="Manage Screeps API tokens"):
     @app_commands.command(name="create", description="Create a read or write API token")
-    @app_commands.describe(profile="Token permissions", name="Optional token name",
-                           user="Another player (admin only)")
+    @app_commands.describe(profile="Token permissions", name="Optional token name")
     async def create(self, interaction: discord.Interaction, profile: Literal["read", "write"],
-                     name: Optional[app_commands.Range[str, 1, 80]] = None, user: Optional[str] = None):
+                     name: Optional[app_commands.Range[str, 1, 80]] = None):
         await interaction.response.defer(ephemeral=True, thinking=True)
-        account_id = await token_target_id(interaction, user)
+        account_id = str((await linked_account_info(interaction))["_id"])
         action = "user token create"
         result = await token_request(
             interaction, f"tokenHelper.create({q(account_id)},{q(profile)},{q(name)})", action
@@ -1293,10 +1278,9 @@ class TokenCommands(BaseGroup, name="token", description="Manage Screeps API tok
         await issue_token_reply(interaction, token, action)
 
     @app_commands.command(name="list", description="List tokens with masked values")
-    @app_commands.describe(user="Another player (admin only)")
-    async def list(self, interaction: discord.Interaction, user: Optional[str] = None):
+    async def list(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True, thinking=True)
-        account_id = await token_target_id(interaction, user)
+        account_id = str((await linked_account_info(interaction))["_id"])
         action = "user token list"
         result = await token_request(interaction, f"tokenHelper.list({q(account_id)})", action)
         records = result.get("tokens") if isinstance(result, dict) and result.get("ok") is True else None
@@ -1319,11 +1303,10 @@ class TokenCommands(BaseGroup, name="token", description="Manage Screeps API tok
         await reply(interaction, text, file)
 
     @app_commands.command(name="revoke", description="Revoke one API token by its ID")
-    @app_commands.describe(id="Token ID from the token list", user="Another player (admin only)")
-    async def revoke(self, interaction: discord.Interaction, id: app_commands.Range[str, 1, 100],
-                     user: Optional[str] = None):
+    @app_commands.describe(id="Token ID from the token list")
+    async def revoke(self, interaction: discord.Interaction, id: app_commands.Range[str, 1, 100]):
         await interaction.response.defer(ephemeral=True, thinking=True)
-        account_id = await token_target_id(interaction, user)
+        account_id = str((await linked_account_info(interaction))["_id"])
         action = "user token revoke"
         result = await token_request(interaction, f"tokenHelper.revoke({q(account_id)},{q(id)})", action)
         ok = isinstance(result, dict) and result.get("ok") is True
