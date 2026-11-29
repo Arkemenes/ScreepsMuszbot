@@ -2,24 +2,25 @@
 
 - **Status:** in-progress
 - **Owner:** Stella
-- **Created:** 2026-11-28
-- **Approval:** MUS-305, Paperclip plan revision 3
+- **Updated:** 2026-11-29
+- **Approval:** MUS-305, Paperclip plan revision 8
 
 ## Problem
 
-O backend privado oferece a API de tokens. O cliente Steam instalado esconde o painel em modo privado, e o dashboard web servido pelo host carece desse fluxo.
+O Operator já valida o vínculo Discord↔Screeps pelo ID da conta. O comando legado emite credenciais de acesso total, sem listagem nem revogação. O storage LokiJS do servidor exige `removeWhere` para revogar.
 
 ## Desired outcome
 
-O jogador entra com a própria conta em uma página HTTPS do Screeps e emite, lista e revoga tokens da conta. Os perfis de leitura e escrita são aplicados no servidor.
+Pelo Operator, um jogador vinculado cria, lista e revoga os próprios tokens. Toda a interface do bot e a documentação ao jogador usam inglês. O servidor aplica os perfis `read` e `write`.
 
 ## Acceptance criteria
 
-1. A página autentica pela sessão do Screeps, lista chaves mascaradas e exibe a nova chave uma vez.
-2. `read` consulta Memory e segmentos. `write` também grava ambos. A validação após um tick relê o valor gravado em Memory.
-3. O backend rejeita escrita com `read`, gerenciamento com token persistente, publicação de código pelos perfis emitidos e revogação por outra conta. Uma chave revogada recebe HTTP 401.
-4. A página e sua API exigem TLS direto ou um proxy confiável que termine TLS. O fluxo opera na instância privada após o Gate 2 e os resultados são registrados na MUS-305.
+1. `/user token create <read|write> [name]` entrega o valor uma vez em resposta efêmera. `/user token list` lista valores mascarados e IDs. `/user token revoke <id>` revoga por ID.
+2. `read` consulta Memory e segmentos. `write` também grava nos dois endpoints e o valor salvo aparece em leitura posterior. Um token `read` recebe recusa de escrita e um token revogado recebe HTTP 401.
+3. Membros acessam somente os próprios tokens. A emissão de acesso total e o vínculo de contas exigem administração no Operator.
+4. Comandos, opções, descrições, respostas, erros, ajuda e documentação de jogadores estão em inglês. Logs de teste e auditoria usam identificadores sem chaves em claro.
+5. O ensaio arm64 com duas contas comprova o comportamento real e a reversão. O fluxo opera na instância após o aceite de deploy.
 
 ## Constitution check
 
-O mod funciona no processo HTTP, fora do loop e do bundle do bot. As credenciais e a autorização reutilizam `screepsmod-auth`. O smoke test testa a seleção dos escopos e a proteção de sessão.
+O Operator e o `token-helper` atuam no CLI do servidor, fora do loop e do bundle do jogo. Persistência e escopos reutilizam `screepsmod-auth`. Os testes offline cobrem perfis, máscara e revogação por proprietário.

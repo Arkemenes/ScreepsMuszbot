@@ -829,7 +829,7 @@ def own_bot_name(screeps_user: str) -> str:
     return valid_user(f"{screeps_user[:55]}_bot")
 
 
-async def linked_account(interaction: discord.Interaction) -> str:
+async def linked_account_info(interaction: discord.Interaction) -> dict:
     """The member's linked Screeps account, verified: it must still be the same database account
     (same _id) that the admin linked. If not, the link is revoked."""
     entry = links.entry(interaction.user.id)
@@ -853,7 +853,11 @@ async def linked_account(interaction: discord.Interaction) -> str:
             owned_bots.remove(interaction.user.id)
         raise InvalidInput(f"`{entry['username']}` is no longer the account you were linked to (it was recreated). "
                            "Your link was revoked; ask an admin to re-link you.")
-    return str(info.get("username") or entry["username"])
+    return {**info, "username": str(info.get("username") or entry["username"])}
+
+
+async def linked_account(interaction: discord.Interaction) -> str:
+    return (await linked_account_info(interaction))["username"]
 
 
 async def owned_bot(discord_id: int) -> Optional[str]:
@@ -1234,7 +1238,117 @@ class Server(BaseGroup, name="server", description="General Screeps server contr
 USER_FIELDS = Literal["gcl", "power", "money", "cpu"]
 
 
+TOKEN_VALUE_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+MASKED_TOKEN_RE = re.compile(r"(?:[0-9a-f]{8}|[*]{8})-([*]{4}-){3}[*]{12}", re.IGNORECASE)
+
+
+async def token_target_id(interaction: discord.Interaction, user: Optional[str]) -> str:
+    if user is None:
+        info = await linked_account_info(interaction)
+    else:
+        if not is_admin(interaction):
+            raise NotAdmin()
+        username = await resolve_target(interaction, user)
+        try:
+            info = await cli.call(js_user_info(username))
+        except CliError:
+            raise InvalidInput("Could not verify the requested Screeps account.") from None
+    return str(info["_id"])
+
+
+async def token_request(interaction: discord.Interaction, expression: str, action: str):
+    try:
+        return await cli.call(expression)
+    except CliError:
+        await audit(interaction, action, ok=False)
+        raise InvalidInput("The token operation failed. Check your token list before retrying.") from None
+
+
+async def issue_token_reply(interaction: discord.Interaction, token, action: str):
+    if not isinstance(token, str) or not TOKEN_VALUE_RE.fullmatch(token):
+        await audit(interaction, action, ok=False)
+        raise InvalidInput("Could not confirm token creation. Check your token list before retrying.")
+    try:
+        await reply(interaction, f"Copy your new token now. The value is shown only once:\n`{token}`")
+    except discord.HTTPException:
+        await audit(interaction, action, ok=False)
+        raise InvalidInput("The token was created, but the private response failed. "
+                           "Find it in your token list, revoke it, and create a replacement.") from None
+    await audit(interaction, action, ok=True)
+
+
+class TokenCommands(BaseGroup, name="token", description="Manage Screeps API tokens"):
+    @app_commands.command(name="create", description="Create a read or write API token")
+    @app_commands.describe(profile="Token permissions", name="Optional token name",
+                           user="Another player (admin only)")
+    async def create(self, interaction: discord.Interaction, profile: Literal["read", "write"],
+                     name: Optional[app_commands.Range[str, 1, 80]] = None, user: Optional[str] = None):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        account_id = await token_target_id(interaction, user)
+        action = "user token create"
+        result = await token_request(
+            interaction, f"tokenHelper.create({q(account_id)},{q(profile)},{q(name)})", action
+        )
+        token = result.get("token") if isinstance(result, dict) and result.get("ok") is True else None
+        await issue_token_reply(interaction, token, action)
+
+    @app_commands.command(name="list", description="List tokens with masked values")
+    @app_commands.describe(user="Another player (admin only)")
+    async def list(self, interaction: discord.Interaction, user: Optional[str] = None):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        account_id = await token_target_id(interaction, user)
+        action = "user token list"
+        result = await token_request(interaction, f"tokenHelper.list({q(account_id)})", action)
+        records = result.get("tokens") if isinstance(result, dict) and result.get("ok") is True else None
+        rows = []
+        if isinstance(records, list):
+            for item in records:
+                if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                    break
+                masked = item.get("token")
+                if not isinstance(masked, str) or not MASKED_TOKEN_RE.fullmatch(masked):
+                    break
+                rows.append({
+                    "id": item["id"], "token": masked, "profile": item.get("profile"), "name": item.get("name")
+                })
+        if not isinstance(records, list) or len(rows) != len(records):
+            await audit(interaction, action, ok=False)
+            raise InvalidInput("Could not retrieve your token list.")
+        await audit(interaction, action, ok=True)
+        text, file = render(rows) if rows else ("No tokens found.", None)
+        await reply(interaction, text, file)
+
+    @app_commands.command(name="revoke", description="Revoke one API token by its ID")
+    @app_commands.describe(id="Token ID from the token list", user="Another player (admin only)")
+    async def revoke(self, interaction: discord.Interaction, id: app_commands.Range[str, 1, 100],
+                     user: Optional[str] = None):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        account_id = await token_target_id(interaction, user)
+        action = "user token revoke"
+        result = await token_request(interaction, f"tokenHelper.revoke({q(account_id)},{q(id)})", action)
+        ok = isinstance(result, dict) and result.get("ok") is True
+        await audit(interaction, action, ok=ok)
+        if not ok:
+            if isinstance(result, dict) and result.get("error") == "token_not_found":
+                raise InvalidInput("No token with that ID belongs to the selected account.")
+            raise InvalidInput("Could not confirm revocation. Check your token list before retrying.")
+        await reply(interaction, "Token revoked.")
+
+    @app_commands.command(name="full", description="Create a full-access API token (admin only)")
+    @admin_only
+    @app_commands.describe(user="Target username (empty = your linked account)")
+    @app_commands.autocomplete(user=ac_users)
+    async def full(self, interaction: discord.Interaction, user: Optional[str] = None):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        username = await resolve_target(interaction, user)
+        action = "user token full"
+        token = await token_request(interaction, js_create_token(username), action)
+        await issue_token_reply(interaction, token, action)
+
+
 class User(BaseGroup, name="user", description="Manage server players", guild_only=True):
+    token = TokenCommands()
+
     @app_commands.command(name="list", description="List the server's users")
     async def list(self, interaction: discord.Interaction):
         await interaction.response.defer(ephemeral=True, thinking=True)
@@ -1289,12 +1403,6 @@ class User(BaseGroup, name="user", description="Manage server players", guild_on
         name = await resolve_memory_target(interaction, user)
         await run(interaction, js_user_memory(name), what=f"user memory {name}", timeout=60)
 
-    @app_commands.command(name="token", description="Create an API auth token for your linked Screeps account")
-    @app_commands.describe(user="Another user (admin only; empty = your own linked account)")
-    @app_commands.autocomplete(user=ac_users)
-    async def token(self, interaction: discord.Interaction, user: Optional[str] = None):
-        name = await resolve_target(interaction, user)
-        await run(interaction, js_create_token(name), what=f"user token {name} (value hidden)")
 
 
 # --------------------------------------------------------------------------- #

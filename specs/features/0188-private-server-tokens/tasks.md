@@ -1,6 +1,6 @@
 # Tasks
 
-- [x] Integrar a página e as rotas de sessão, emissão e revogação. O smoke test verifica perfis e autorização.
-- [ ] Validar o fluxo em HTTPS com duas contas fictícias e verificar o valor gravado após um tick.
-- [ ] Ensaiar instalação e reversão com Sol no ambiente descartável.
-- [ ] Conferir o candidato remoto, solicitar o Gate 2 e validar o fluxo na instância após o aceite.
+- [x] Substituir a página pelo `token-helper` no CLI. O smoke test verifica escopos, isolamento e revogação no adaptador LokiJS.
+- [ ] Versionar e estender o Operator. Validar os comandos em inglês, as respostas efêmeras e a administração do acesso total.
+- [ ] Ensaiar stack arm64 e rollback com duas contas e dados descartáveis. Confirmar o HTTP 401 após revogação.
+- [ ] Conferir o candidato remoto, solicitar o Gate 2 e validar o fluxo na instância.

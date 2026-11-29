@@ -1,5 +1,9 @@
 # Architecture — estado atual
 
+## Private server token self-service (0188)
+
+Em desenvolvimento na MUS-305. O Operator resolve o vínculo Discord–Screeps e chama o mod `token-helper` pelo CLI interno. O mod usa `config.auth` com perfis HTTP fixos e revoga no LokiJS por ID de token e de jogador. A listagem emite valores mascarados. O mod e o Operator executam fora do bundle e do loop do bot de jogo.
+
 ## Prioridade labs/terminal (0150, 17/10/2026)
 
 Parcial local: terminalPowerCost compartilha fator de OPERATE_TERMINAL entre deals de terminalOps, swing e cotação de relay; custo econômico é separado de requiredEnergy bruto para claims/fuel. Pending guarda fator para liquidação após reset/expiração. Sends agora conciliam intent/parcial antes de contabilizar; efeitos concorrentes não atribuíveis marcam economia incompleta e suspendem novos gastos. Não há operador econômico habilitado por esta entrega. labReactionAmount integra quantidade/expiração/caudas strict no modelo/runtime/executor/ledger; somente efeito reconhecido é permitido. powerStatus é sob demanda, sem observador por tick. [Pacote e teste live pendente](../docs/pacote-power-compatibilidade-2026-10-17.md). [Decisão, orçamento conjunto de ops e gate de CPU](../docs/prioridade-labs-terminal-2026-10-17.md). reuseOrderBook permanece true por padrão; false explícito é respeitado.
