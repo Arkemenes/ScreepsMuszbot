@@ -40,7 +40,7 @@ class TokenCommandsTest(unittest.IsolatedAsyncioTestCase):
     async def test_command_registration_and_permissions(self):
         command = GROUP.get_command("create")
         self.assertEqual([choice.name for choice in command.parameters[0].choices], ["read", "write"])
-        self.assertEqual([param.name for param in command.parameters], ["profile", "name", "user"])
+        self.assertEqual([param.name for param in command.parameters], ["profile", "name"])
         self.assertTrue(await command._check_can_run(player()))
         self.assertFalse(await command._check_can_run(player(guild_id=43)))
         full = GROUP.get_command("full")
@@ -67,18 +67,23 @@ class TokenCommandsTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(who.followup.send.await_args.kwargs["ephemeral"])
         audit.assert_awaited_once_with(who, "user token create", ok=True)
 
-    async def test_list_stays_masked_and_target_is_checked(self):
+    async def test_token_commands_have_no_user_parameter(self):
+        group = GROUP
+        for name in ("create", "list", "revoke"):
+            params = {p.name for p in group.get_command(name).parameters}
+            self.assertNotIn("user", params, name)
+        self.assertIn("user", {p.name for p in group.get_command("full").parameters})
+
+    async def test_list_stays_masked(self):
         who = player()
         with patch.object(bot, "linked_account_info", return_value={"_id": "linked-1"}):
             with patch.object(bot.cli, "call", new_callable=AsyncMock) as cli:
-                with self.assertRaises(bot.NotAdmin):
-                    await invoke("list", who, user="Other")
-                cli.assert_not_awaited()
                 cli.return_value = {"ok": True, "tokens": [
                     {"id": "id-1", "token": MASKED_TOKEN, "profile": "read", "name": "Fixture"}
                 ]}
                 with patch.object(bot, "audit", new_callable=AsyncMock):
                     await invoke("list", who)
+                self.assertEqual(cli.await_args.args[0], 'tokenHelper.list("linked-1")')
                 answer = who.followup.send.await_args
                 self.assertIn(MASKED_TOKEN, answer.args[0])
                 self.assertTrue(answer.kwargs["ephemeral"])
