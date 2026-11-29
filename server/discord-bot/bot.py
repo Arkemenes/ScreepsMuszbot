@@ -1313,7 +1313,7 @@ class TokenCommands(BaseGroup, name="token", description="Manage Screeps API tok
         await audit(interaction, action, ok=ok)
         if not ok:
             if isinstance(result, dict) and result.get("error") == "token_not_found":
-                raise InvalidInput("No token with that ID belongs to the selected account.")
+                raise InvalidInput("No token with that ID belongs to your linked account.")
             raise InvalidInput("Could not confirm revocation. Check your token list before retrying.")
         await reply(interaction, "Token revoked.")
 

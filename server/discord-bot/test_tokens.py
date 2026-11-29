@@ -83,6 +83,7 @@ class TokenCommandsTest(unittest.IsolatedAsyncioTestCase):
                 ]}
                 with patch.object(bot, "audit", new_callable=AsyncMock):
                     await invoke("list", who)
+                self.assertEqual(cli.await_args.args[0], 'tokenHelper.list("linked-1")')
                 answer = who.followup.send.await_args
                 self.assertIn(MASKED_TOKEN, answer.args[0])
                 self.assertTrue(answer.kwargs["ephemeral"])
