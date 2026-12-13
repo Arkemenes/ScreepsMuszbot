@@ -155,6 +155,42 @@ module.exports = function (project, assert) {
         builder.run = savedRun;
         routing.travelToRoom = savedTravel;
 
+        // --- no miner in the room: mine when there is nothing to pick up, feed the spawn, then build
+        creeps = {};
+        const roomCache = require(path.join(project, "src/utils/roomCache"));
+        const source = { id: "srcHlp", energy: 3000, pos: new RoomPosition(20, 20, "HlpSmall") };
+        const spawnSink = { id: "sinkHlp", pos: new RoomPosition(25, 25, "HlpSmall"),
+            store: { getFreeCapacity: () => 100 } };
+        tick(); // rebuilds Game: stub after it
+        const savedCache = { sources: roomCache.sources, mySpawns: roomCache.mySpawns, get: Game.getObjectById };
+        roomCache.sources = () => [source];
+        roomCache.mySpawns = () => [spawnSink];
+        Game.getObjectById = (id) => (id === source.id ? source : null);
+        let load = 0, mined = 0, fed = 0, idleBuilt = 0;
+        builder.run = () => { idleBuilt++; };
+        const dry = mkHelper("hlpDry", "HlpSmall", 1200, {
+            harvest: () => { mined++; return OK; },
+            transfer: () => { fed++; return OK; },
+            clearState: () => {},
+            store: { getFreeCapacity: () => 800 - load, getUsedCapacity: () => load,
+                get [RESOURCE_ENERGY]() { return load; } },
+        });
+        dry.c.pos.findClosestByRange = (list) => list[0] || null;
+        helperRole.run(dry.c);
+        load = 400;
+        helperRole.run(dry.c); // keeps mining until full
+        load = 800;
+        helperRole.run(dry.c);
+        spawnSink.store.getFreeCapacity = () => 0;
+        helperRole.run(dry.c);
+        assert(mined === 2 && fed === 1 && idleBuilt === 1 && !dry.c.memory.mining,
+            "0191: without a miner a helper mines, feeds the spawn, then builds (" +
+            [mined, fed, idleBuilt].join() + ")");
+        roomCache.sources = savedCache.sources;
+        roomCache.mySpawns = savedCache.mySpawns;
+        Game.getObjectById = savedCache.get;
+        builder.run = savedRun;
+
         // --- renew at the spawn: "far" (default) only renew-mode helpers, false none
         creeps = {};
         const renewed = [];
@@ -188,6 +224,7 @@ module.exports = function (project, assert) {
         creeps = {};
         let worked = 0;
         builder.run = () => { worked++; };
+        mkHelper("hlpMiner", "HlpSmall", 1400, { memory: { role: "miner", home: "HlpSmall" } });
         const trip = mkHelper("hlpTrip", "HlpSmall", 250);
         trip.c.memory.renew = true;
         trip.c.pos = new RoomPosition(10, 10, "HlpSmall");
