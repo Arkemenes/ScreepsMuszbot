@@ -164,6 +164,15 @@ module.exports = function (project, assert) {
         const renewOnce = () => { tick(); return spawning.renewIdleSpawns(rooms.HlpSmall, [rooms.HlpSmall.spawn], 1).length; };
         const nearMode = renewOnce();
         low.c.memory.renew = true;
+        const noHauler = renewOnce();
+        mkHelper("hlpHauler", "HlpSmall", 1400, { memory: { role: "hauler", home: "HlpSmall" } });
+        const minerRole = require(path.join(project, "src/roles")).miner;
+        const savedMinerSpawn = minerRole.spawn;
+        minerRole.spawn = () => true;
+        const minerDue = renewOnce();
+        minerRole.spawn = () => false;
+        assert(noHauler === 1 && minerDue === 1 && !renewed.length,
+            "0191: no helper renew while the room's own miner or hauler waits on the spawn");
         const renewMode = renewOnce();
         low.c.pos = new RoomPosition(10, 10, "HlpSmall");
         const apart = renewOnce();
@@ -171,6 +180,7 @@ module.exports = function (project, assert) {
         Memory.settings.helpers = { renew: false };
         const off = renewOnce();
         Memory.settings.helpers = {};
+        minerRole.spawn = savedMinerSpawn;
         assert(nearMode === 1 && renewMode === 0 && apart === 1 && off === 1 && renewed.join() === "hlpRenew",
             "0191: only a renew-mode helper next to its room's spawn is renewed (" + renewed.join() + ")");
 

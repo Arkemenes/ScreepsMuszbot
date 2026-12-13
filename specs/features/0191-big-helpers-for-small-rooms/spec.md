@@ -48,7 +48,8 @@ sala para medir antes/depois.
   `helpers.renewUntilTicks` (1400). Sem ganho de vida por
   `helpers.renewWaitTicks` (100), volta ao trabalho por 100 ticks. A mãe só
   repõe quando ele cai abaixo de `helpers.renewGiveUpTicks` (150). A sala
-  guarda `helpers.renewMinEnergyRatio` (0,5) da energia de spawn. `true` =
+  guarda `helpers.renewMinEnergyRatio` (0,5) da energia de spawn e não renova enquanto a própria economia
+  espera o spawn (miner a repor ou nenhum hauler vivo; deadlock na W9N48, 2026-12-13). `true` =
   todo helper renova se estiver no spawn; `false` = só reposição antecipada.
   Conta: 8 salas = 400–800 ticks de viagem por vida nova (27–53%) contra ~100
   ticks no spawn a cada 1200 de vida (~8%), mesma energia.

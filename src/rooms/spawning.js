@@ -81,7 +81,9 @@ function energyStructuresForSpawn(room, spawn) {
 // for is renewed there. helpers.renew "far" (default) renews only renew-mode helpers
 // (memory.renew, far targets - they walk here on purpose, roles/helper.js renewTrip);
 // true renews any helper that happens to stand there; false none. The room keeps
-// helpers.renewMinEnergyRatio of its spawn energy for its own spawning.
+// helpers.renewMinEnergyRatio of its spawn energy for its own spawning, and renews nothing
+// while its own economy waits on the spawn (a miner is due or no hauler is alive): each renew
+// takes energy first, and a young room never reaches a miner's cost (W9N48, 2026-12-13).
 function renewHelpers(room, spawns) {
     const setting = config.get("helpers.renew", "far");
     if (setting === false || room.energyCapacityAvailable <= 0 ||
@@ -94,6 +96,9 @@ function renewHelpers(room, spawns) {
         c.memory.home === room.name && c.ticksToLive !== undefined && c.ticksToLive < until &&
         (setting === true || c.memory.renew) && (c.memory.renewing || c.ticksToLive < below));
     if (!helpers.length) return spawns;
+    if (census.count(room.name, "hauler", 0) === 0 || (creepLogic.miner && creepLogic.miner.spawn(room))) {
+        return spawns;
+    }
     return spawns.filter((spawn) => {
         const candidate = helpers.find((c) => spawn.pos.getRangeTo(c) <= 1);
         if (!candidate || spawn.renewCreep(candidate) !== OK) return true;
