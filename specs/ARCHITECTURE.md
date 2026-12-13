@@ -1,5 +1,9 @@
 # Architecture — estado atual
 
+## Private server token self-service (0188)
+
+Em desenvolvimento na MUS-305. O Operator resolve o vínculo Discord–Screeps e chama o mod `token-helper` pelo CLI interno. O mod usa `config.auth` com perfis HTTP fixos e revoga no LokiJS por ID de token e de jogador. A listagem emite valores mascarados. O mod e o Operator executam fora do bundle e do loop do bot de jogo.
+
 ## Stats em segmento (0223)
 
 `utils/statsStore.js` mantém `Memory.stats` como propriedade não enumerável (`attach`

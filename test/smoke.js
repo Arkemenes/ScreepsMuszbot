@@ -21608,4 +21608,7 @@ require("./simulationLabCases")(PROJECT, assert);
     );
 }
 // END 0228
-
+require("./tokenHelperCases")(PROJECT, assert).catch((error) => {
+    console.error("FAIL: token helper test", error);
+    process.exitCode = 1;
+});

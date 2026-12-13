@@ -60,7 +60,8 @@ autorização permanente do usuário para commit neste projeto.
 ## Build
 
 `grunt` (`grunt-scripts/mergeFiles.js` + `module-concat`) bundles the `require`
-graph from `src/main.js` into `dist/main.js`. `dist/` is git-ignored.
+graph from `src/main.js` into `dist/main.js`. `dist/` and `Gruntfile.js` are
+git-ignored.
 
 ## Offline testing
 
@@ -68,11 +69,12 @@ graph from `src/main.js` into `dist/main.js`. `dist/` is git-ignored.
 `main.loop()` across several phases plus unit checks. It is the only test
 harness — keep it green and extend it.
 
-## Fluxo de trabalho (Linear + graphify)
+## Governança e contexto
 
-- **Tarefas:** o projeto `ScreepsMuszbot` no Linear (workspace e time `Arkemenes`, chave `ARK`) é a fonte de verdade. Antes de começar um trabalho, garanta que exista uma issue; mova-a para *In Progress* ao iniciar e para *Done* ao concluir. Issues criadas por agentes entram no *Backlog* para revisão do usuário. Convenção completa: `90-AI/convencao-projetos-linear.md` no vault Obsidian.
-- **Estrutura do código:** quando existir `graphify-out/graph.json`, use `graphify query "<pergunta>"` (relações: `graphify path "A" "B"`; conceitos: `graphify explain "X"`) antes de varrer arquivos. Leia `graphify-out/GRAPH_REPORT.md` só para revisão ampla de arquitetura. Após alterar código, rode `graphify update .` (só AST, sem custo de API).
-- **Contexto e decisões:** ficam no vault Obsidian (`90-AI/<agente>/projetos/`); a continuidade entre sessões fica no ai-memory. Nunca grave segredos em issues, notas, grafo ou commits.
+**Governança.** Leia [a fonte comum de governança](https://github.com/Arkemenes/Config/blob/staging/infra/ai-policy/AGENTS.md) antes de executar, revisar, integrar ou publicar. Consulte a política de modelos e cotas pelo vínculo nessa fonte. Use o projeto ScreepsMuszbot no Paperclip, departamento Pessoal/Stella.
+
+- **Estrutura do código (`graphify`):** quando existir `graphify-out/graph.json` (gerado localmente; `graphify-out/*` é git-ignored), use `graphify query "<pergunta>"` (relações: `graphify path "A" "B"`; conceitos: `graphify explain "X"`) antes de varrer arquivos. Leia `graphify-out/GRAPH_REPORT.md` só para revisão ampla de arquitetura. Após alterar código, rode `graphify update .` (só AST, sem custo de API).
+- **Memória e continuidade:** a continuidade entre sessões fica no `ai-memory` v3.5.0 (`http://ai-memory:49374/mcp`, escopo configurado em `.ai-memory.toml`: `workspace = "default"`, `project = "ScreepsMuszbot"`). Decisões e contexto curado ficam no vault Obsidian (`/data/syncthing-memory`: `90-AI/Stella/` para a memória da agente e `30-Projetos/ScreepsMuszbot/` para o projeto), e o estado da tarefa em execução no documento `progresso` do Paperclip. Nunca grave segredos em issues, notas, grafo, memória ou commits.
 
 ## Orquestração (Alethe) — sempre
 
@@ -121,10 +123,10 @@ Use the Screeps API (below) only for what the exporter does not publish.
 
 ## Live game data (Screeps API)
 
-The token in `.env` is **read-only** (query only). `tools/screeps-api.js` is a
-GET-only client that reads it (`SCREEPS_TOKEN`, `SCREEPS_HOST`,
-`SCREEPS_SHARD`; template in `.env.example`; `.env` is git-ignored). Never
-print, log or commit the token.
+The Screeps token is **read-only** (query only). `tools/screeps-api.js` is a
+GET-only client that reads `SCREEPS_TOKEN`, `SCREEPS_HOST`, and `SCREEPS_SHARD`
+from the Paperclip project environment or `.env` (template in `.env.example`;
+`.env` is git-ignored). Never print, log or commit the token.
 
 **When to query:** whenever live evidence matters — measuring CPU before and
 after a change, checking the bucket, confirming a deploy behaves as expected,
