@@ -120,9 +120,16 @@ module.exports = function (project, assert) {
         mkHelper("hlpSmallOne", "HlpSmall", 1400, { body: [{ type: WORK }, { type: WORK }, { type: WORK }, { type: WORK }] });
         tick();
         needs.coverWithHelpers(rooms.HlpSmall, partial); // 4 WORK -> 2 local upgraders
-        assert(wanted.upgrader === 0 && wanted.builder === 0 && partial.upgrader === 1 && partial.builder === 1,
-            "0191: helper WORK covers the small room's upgrader slots first, then the builder (" +
+        assert(wanted.upgrader === 1 && wanted.builder === 0 && partial.upgrader === 1 && partial.builder === 1,
+            "0191: helper WORK covers all but one upgrader slot, then the builder (" +
             JSON.stringify([wanted, partial]) + ")");
+
+        const floors = [{ upgrader: 0 }, { upgrader: 0 }, { upgrader: 0 }];
+        needs.keepOneUpgrader(rooms.HlpSmall, floors[0]);
+        needs.keepOneUpgrader(rooms.HlpSmall, floors[1], { wantedOverride: { upgrader: 0 } });
+        needs.keepOneUpgrader(rooms.HlpNear, floors[2]); // RCL8
+        assert(floors.map((f) => f.upgrader).join() === "1,0,0",
+            "0191: below RCL8 one upgrader is always wanted, unless overridden (" + JSON.stringify(floors) + ")");
 
         creeps = {};
         const helperBody = Array.from({ length: 16 }, () => ({ type: WORK }));

@@ -689,10 +689,20 @@ function compute(room) {
     wanted.upgrader = Math.max(0, wanted.upgrader - convertedUpgraders);
 
     coverWithHelpers(room, wanted);
+    keepOneUpgrader(room, wanted, Memory.rooms[name]);
     // ROADMAP 0209: observe-only upgrader diagnostic after every deduction; never edits wanted
     if (ctrl && ctrl.my) upgraderDemand.observe(room, wanted, Memory.rooms[name]);
 
     return wanted;
+}
+
+// Below RCL8 a room of mine always keeps one upgrader of its own, whatever helpers or
+// conversions took off the count; only a manual override can ask for none.
+function keepOneUpgrader(room, wanted, mem) {
+    const ctrl = room.controller;
+    if (!ctrl || !ctrl.my || ctrl.level >= 8) return;
+    if (mem && mem.wantedOverride && typeof mem.wantedOverride.upgrader === "number") return;
+    wanted.upgrader = Math.max(1, wanted.upgrader || 0);
 }
 
 // ROADMAP 0191: helpers cover local worker slots by WORK parts. A local builder
@@ -708,7 +718,8 @@ function coverWithHelpers(room, wanted) {
         : Math.max(1, Math.min(16, Math.floor(energyCapacity / 200)));
     const builderWork = Math.max(1, Math.min(16, Math.floor(energyCapacity / 200)));
     const covered = Math.floor(helperWork / upgraderWork);
-    const upgraders = Math.min(wanted.upgrader || 0, covered);
+    // the room's last own upgrader is not coverable (keepOneUpgrader)
+    const upgraders = Math.min(Math.max(0, (wanted.upgrader || 0) - (underRcl8 ? 1 : 0)), covered);
     wanted.upgrader = (wanted.upgrader || 0) - upgraders;
     const remainingWork = helperWork - upgraders * upgraderWork;
     wanted.builder = Math.max(0, (wanted.builder || 0) - Math.floor(remainingWork / builderWork));
@@ -759,4 +770,4 @@ function invalidate(roomName) {
     delete cache[roomName];
 }
 
-module.exports = { roomNeeds, cacheTicks, pressuredOutputHaulerFloor, invalidate, mineralHaulerMarginal, mineralOperationActive, coverWithHelpers };
+module.exports = { roomNeeds, cacheTicks, pressuredOutputHaulerFloor, invalidate, mineralHaulerMarginal, mineralOperationActive, coverWithHelpers, keepOneUpgrader };

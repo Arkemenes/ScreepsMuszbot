@@ -51,7 +51,9 @@ sala para medir antes/depois.
   guarda `helpers.renewMinEnergyRatio` (0,5) da energia de spawn e não renova enquanto a própria economia
   espera o spawn (miner a repor ou nenhum hauler vivo; deadlock na W9N48, 2026-12-13).
 - Sala sem miner vivo (pedido do usuário 2026-12-13): o helper vazio e sem pilha ≥50 para pegar minera a
-  source mais próxima até encher, abastece spawn/extensions primeiro e não faz viagem de renew. `true` =
+  source mais próxima até encher, abastece spawn/extensions primeiro e não faz viagem de renew.
+- Sala minha abaixo de RCL8 sempre quer pelo menos 1 upgrader próprio; o WORK dos helpers não cobre essa
+  vaga (pedido do usuário 2026-12-13). Só `wantedOverride.upgrader` pode pedir zero. `true` =
   todo helper renova se estiver no spawn; `false` = só reposição antecipada.
   Conta: 8 salas = 400–800 ticks de viagem por vida nova (27–53%) contra ~100
   ticks no spawn a cada 1200 de vida (~8%), mesma energia.
