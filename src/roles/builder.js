@@ -371,6 +371,7 @@ var builder = {
     /** @param {Creep} creep **/
     run: function (creep) {
         if (takeCover(creep)) return;
+        if (require("../utils/downgradeRescue").rescueController(creep)) return;
         // ROADMAP 0149: a prepared boost lab takes this tick (walk there / boostCreep); until the
         // lab is ready the builder keeps working - a boost never makes it wait
         if (require("../utils/boostExecutor").claim(creep)) return;

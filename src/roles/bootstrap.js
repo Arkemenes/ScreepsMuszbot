@@ -9,6 +9,7 @@ const config = require("../utils/config");
 const names = require("../utils/names");
 const priority = require("../utils/priority");
 const resourceTiers = require("../utils/resourceTiers");
+const { rescueController } = require("../utils/downgradeRescue");
 
 function findSource(creep) {
     if (creep.memory.source) {
@@ -102,6 +103,7 @@ function spendEnergy(creep) {
 const bootstrap = {
     run(creep) {
         if (takeCover(creep)) return;
+        if (rescueController(creep)) return;
 
         const source = findSource(creep);
 

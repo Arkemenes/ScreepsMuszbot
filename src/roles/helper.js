@@ -19,6 +19,7 @@ const census = require("../utils/census");
 const reservations = require("../utils/reservations");
 const { energyPiles } = require("../utils/energy");
 const { isDangerous } = require("../utils/combat");
+const { rescueController } = require("../utils/downgradeRescue");
 
 // Before leaving, top up from the mother's storage: the trip's first loads
 // are free work for a room that is short of energy.
@@ -118,6 +119,7 @@ const helper = {
             routing.travelToRoom(creep, target, { range: 20 });
             return;
         }
+        if (rescueController(creep)) return;
         if (census.count(target, "miner", 0) === 0) {
             // the spawn holds every renew until a miner exists (rooms/spawning.js)
             stopRenew(creep);

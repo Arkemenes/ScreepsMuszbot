@@ -191,6 +191,23 @@ module.exports = function (project, assert) {
         Game.getObjectById = savedCache.get;
         builder.run = savedRun;
 
+        // --- controller about to downgrade: a loaded worker upgrades before anything else
+        const rescue = require(path.join(project, "src/utils/downgradeRescue"));
+        let upgrades = 0;
+        const saver = mkHelper("hlpSave", "HlpSmall", 1200, {
+            upgradeController: () => { upgrades++; return OK; },
+            store: { getFreeCapacity: () => 0, getUsedCapacity: () => 50, [RESOURCE_ENERGY]: 50 },
+        });
+        const ctrl = rooms.HlpSmall.controller;
+        ctrl.ticksToDowngrade = 9000;
+        const calm = rescue.rescueController(saver.c);
+        ctrl.ticksToDowngrade = 300;
+        const rescued = rescue.rescueController(saver.c);
+        delete ctrl.ticksToDowngrade;
+        delete creeps.hlpSave;
+        assert(calm === false && rescued === true && upgrades === 1,
+            "0191: a loaded worker upgrades a controller about to downgrade (" + [calm, rescued, upgrades].join() + ")");
+
         // --- renew at the spawn: "far" (default) only renew-mode helpers, false none
         creeps = {};
         const renewed = [];
