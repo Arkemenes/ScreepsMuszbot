@@ -61,6 +61,7 @@ function chooseDestinationRoom(candidates) {
     });
     let best = null;
     candidates.forEach((destination) => sources.forEach((source) => {
+        if (!require("./terminalLink").connected(source, destination)) return; // ROADMAP 0229
         let cost;
         try { cost = Game.market.calcTransactionCost(1, source, destination); } catch (error) { return; }
         if (!Number.isFinite(cost) || cost < 0) return;
@@ -79,6 +80,7 @@ function messageFuelDemand(roomName) {
     });
     let chosen = null;
     sources.forEach((name) => {
+        if (!require("./terminalLink").connected(name, message.to)) return; // ROADMAP 0229
         let freight;
         try { freight = Game.market.calcTransactionCost(1, name, message.to); } catch (error) { return; }
         if (!Number.isFinite(freight) || freight < 0) return;
@@ -147,6 +149,16 @@ function receiveTransaction(tx) {
 
 function nextQueued() { return memory().queue[0] || null; }
 
+// ROADMAP 0229: a message whose destination lost its terminal-node chain moves to the back,
+// so the ones behind it are not held up.
+function defer(id) {
+    const queue = memory().queue;
+    const index = queue.findIndex((item) => item.id === id);
+    if (index < 0 || queue.length < 2) return false;
+    queue.push(queue.splice(index, 1)[0]);
+    return true;
+}
+
 function markSent(id, details) {
     const mem = memory();
     const index = mem.queue.findIndex((item) => item.id === id);
@@ -186,5 +198,5 @@ global.setAllyRoom = setAllyRoom;
 
 module.exports = {
     PREFIX, MAX_MESSAGE_LENGTH, queueMessage, setAllyRoom, getAllyRoom, allyRooms,
-    messageFuelDemand, receiveTransaction, nextQueued, markSent, status,
+    messageFuelDemand, receiveTransaction, nextQueued, defer, markSent, status,
 };

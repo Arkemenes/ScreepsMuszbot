@@ -1,6 +1,7 @@
 // Freight quotes only: this module never sends cargo or writes Memory.
 const config = require("./config");
 const terminalPowerCost = require("./terminalPowerCost");
+const terminalLink = require("./terminalLink");
 
 function roomName(value) {
     return typeof value === "string" && /^[WE]\d+[NS]\d+$/i.test(value) ? value.toUpperCase() : null;
@@ -57,7 +58,10 @@ function quote(from, to, resourceType, amount, options) {
         const eligible = source !== hub && target !== hub && fundingRoom !== hub;
         const enabled = opts.relayAvailable === undefined ? config.get("terminalRelay.enabled") : opts.relayAvailable;
         const critical = opts.urgent === true || opts.critical === true || opts.urgency === "critical";
-        const reason = critical ? (opts.urgent === true ? "urgent-direct" : "critical-direct") : !enabled ? "relay-unavailable" : !eligible ? "hub-endpoint" : !economic ? "insufficient-savings" : "relay-saves-energy";
+        // ROADMAP 0229: both relay legs need a terminal-node chain of their own.
+        const linkedFn = typeof opts.connected === "function" ? opts.connected : terminalLink.connected;
+        const linked = () => linkedFn(source, hub) && linkedFn(hub, target);
+        const reason = critical ? (opts.urgent === true ? "urgent-direct" : "critical-direct") : !enabled ? "relay-unavailable" : !eligible ? "hub-endpoint" : !economic ? "insufficient-savings" : !linked() ? "relay-disconnected" : "relay-saves-energy";
         return {
             ok: true, route: reason === "relay-saves-energy" ? "relay" : "direct", reason,
             sourceRoom: source, targetRoom: target, hub, fundingRoom, resourceType, amount,

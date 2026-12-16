@@ -336,6 +336,8 @@ function exportStats() {
             roomStats.energySpentQuality = cpuMeter.span("stats.rooms.ledger", () => energyLedger.snapshotInfo(roomName));
             roomStats.terminalOperations = cpuMeter.span("stats.rooms.terminalOps", () => terminalOps.stats(roomName));
             roomStats.energyBalancing = cpuMeter.span("stats.rooms.balancing", () => energyBalancing.stats(roomName));
+            // ROADMAP 0229: 1 while this room's terminal reaches none of our other, non-adjacent terminals
+            roomStats.terminalIsolated = room.terminal && require("./terminalLink").isolated(roomName) ? 1 : 0;
             // ROADMAP 0120: idle defenders by reason (empty object when none)
             roomStats.defenderIdle = cpuMeter.span("stats.rooms.defenders", () => combat.idleDefenders(roomName));
             // ROADMAP 0154-B: energyReport over its full window (heap samples, rounded here)

@@ -3,6 +3,7 @@ const config = require("../utils/config");
 const tiers = require("../utils/resourceTiers");
 const terminalOps = require("../utils/terminalOps");
 const roomCache = require("../utils/roomCache");
+const terminalLink = require("../utils/terminalLink");
 
 function state() {
     if (!Memory.energyBalancing) Memory.energyBalancing = { lastRun: 0, pending: {}, observations: {} };
@@ -130,6 +131,18 @@ function run() {
     for (const target of targets) {
         const name = target.room.name;
         const existing = pending(name);
+        if (existing && existing.automatic && existing.resourceType === RESOURCE_ENERGY && !existing.policy &&
+            (!existing.owner || existing.owner.kind === "manual") &&
+            existing.route !== "relay" && !(existing.sentAmount > 0) && !existing.pendingSend &&
+            typeof existing.error === "string" && existing.error.indexOf(terminalOps.DISCONNECTED) === 0) {
+            // ROADMAP 0229: its source lost the node chain before sending; cancel so the next run
+            // can pick a source that still reaches this room (a neighbour always does).
+            const cancelled = terminalOps.cancel(existing.id);
+            if (cancelled.ok) delete mem.pending[name];
+            observe(name, { reason: "terminal-disconnected", source: existing.sourceRoom, requestedAmount: existing.amount, sentAmount: 0,
+                state: cancelled.ok ? "cancelled" : existing.state, lastError: existing.error });
+            continue;
+        }
         if (existing) {
             if (target.state !== "critical") cancelIfIneligible(target, entries);
             else observe(name, { reason: "pending", source: existing.sourceRoom, requestedAmount: existing.amount, sentAmount: existing.sentAmount || 0, state: existing.state, lastError: existing.error || null });
@@ -139,8 +152,16 @@ function run() {
         const isCritical = target.state === "critical";
         if (!isCritical && meanRatio - target.ratio < band) continue;
         if (receiving[name] || sending[name]) { observe(name, { reason: "target-terminal-locked", source: null, requestedAmount: 0, sentAmount: 0, state: "blocked", lastError: null }); continue; }
-        const sources = entries.filter((source) => source.room.name !== name && !receiving[source.room.name] && source.state !== "critical" && source.excess > 0 &&
-            (isCritical || (source.ratio - meanRatio >= band && source.surplus > 0)))
+        const eligible = entries.filter((source) => source.room.name !== name && !receiving[source.room.name] && source.state !== "critical" && source.excess > 0 &&
+            (isCritical || (source.ratio - meanRatio >= band && source.surplus > 0)));
+        // ROADMAP 0229: a room whose terminal-node chain was cut (siege) can only be fed by
+        // sources that still reach it; with none left, say so instead of "no-eligible-source".
+        const linked = eligible.filter((source) => terminalLink.connected(source.room.name, name));
+        if (eligible.length && !linked.length) {
+            observe(name, { reason: "terminal-disconnected", source: null, requestedAmount: 0, sentAmount: 0, state: "blocked", lastError: null });
+            continue;
+        }
+        const sources = linked
             .map((source) => {
                 const cap = isCritical ? undefined : source.surplus;
                 const possible = Math.min(maxSend(source, target, cap, isCritical), isCritical ? Infinity : target.surplus || Infinity);

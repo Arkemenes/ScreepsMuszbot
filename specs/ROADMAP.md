@@ -35,6 +35,8 @@ detalhe.
 
 | #    | Feature | Status | Notas |
 |------|---------|--------|-------|
+| 0230 | Bloqueio econômico: derrubar o nó de terminal da sala-alvo | later | Ofensiva sobre a 0229: antes de um cerco, destruir o nó da sala inimiga (2M hits, regenera 400/tick, só ataque) e manter o nó novo (inativo por ~5000 ticks) morto, cortando mercado e reposição por terminal. Vizinhas do mesmo dono ainda transferem direto. |
+| 0229 | [Terminal Nodes: reparo, conexão de terminal e sala isolada](features/0229-terminal-nodes/spec.md) | done (tipo do nó a confirmar em jogo) | Atualização do Screeps de 2026-12-16, revisada pelo Codex. `utils/terminalLink`: nó fora do reparo; ordens, transferências, relay e mensagens só entre salas conectadas (`hasTerminalConnection`); `energyBalancing` marca `terminal-disconnected`; `stats.rooms.<sala>.terminalIsolated`. |
 | 0228 | [Hauler prioriza essentialConsumer antes de roomLootJob](features/0228-hauler-essential-before-loot/spec.md) | done | ARK-372, 2026-11-18: `roles/hauler.js` prioriza energia para `hasEssentialConsumer` antes de iniciar ou manter `roomLootJob` vazio, evitando travamento de fallback hauler em tombstones (W7N49). |
 | 0227 | [Governor contínuo de CPU](features/0227-cpu-governor/spec.md) | done (local) | ARK-358, 2026-11-13: `cpuTier.pressure()` aplica `cpu.shed` em proporção ao bucket (3000 → 8000) nas faixas `low` e `normal`; sair da `low` não exige mais `exitHeadroom`. |
 | 0226 | [Torres ociosas dormem](features/0226-tower-idle-sleep/spec.md) | done (local) | ARK-358, 2026-11-13: torre sem alvo pula as varreduras por `tower.idleSleepTicks` (5); hostil visto pela intel acorda na hora. |

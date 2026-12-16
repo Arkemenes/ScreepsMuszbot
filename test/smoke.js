@@ -15784,11 +15784,20 @@ function mineralStore(resources, freeCap) {
         Object.keys(Memory.stats.rooms.W1N1.minerals).length === 2,
         "minerals sums storage+terminal per base mineral, only nonzero entries kept (got " +
             JSON.stringify(Memory.stats.rooms.W1N1.minerals) + ")");
+    {
+        // ROADMAP 0229: a cut-off room with a terminal publishes 1
+        const linkStats = require(path.join(PROJECT, "src/utils/terminalLink"));
+        const realIsolated = linkStats.isolated;
+        linkStats.isolated = (name) => name === "W1N1";
+        try { statsUtil(); } finally { linkStats.isolated = realIsolated; }
+        assert(Memory.stats.rooms.W1N1.terminalIsolated === 1, "0229: stats publish terminalIsolated 1 for a cut-off room with a terminal");
+    }
     room.storage = null;
     room.terminal = null;
 
     // hatcheryUptime - fraction of spawns with .spawning truthy
     statsUtil();
+    assert(Memory.stats.rooms.W1N1.terminalIsolated === 0, "0229: stats publish terminalIsolated per room (got " + Memory.stats.rooms.W1N1.terminalIsolated + ")");
     assert(Memory.stats.rooms.W1N1.hatcheryUptime === 0,
         "hatcheryUptime is 0 with no spawn spawning (got " +
             Memory.stats.rooms.W1N1.hatcheryUptime + ")");
@@ -21608,6 +21617,157 @@ require("./simulationLabCases")(PROJECT, assert);
     );
 }
 // END 0228
+// --- 0229: Terminal Nodes (repair, terminal connection, isolated room) ---
+{
+    const link = require(path.join(PROJECT, "src/utils/terminalLink"));
+    const saved = { has: Game.map.hasTerminalConnection, rooms: Game.rooms, myRooms: Game.myRooms, market: Game.market,
+        ops: Memory.terminalOps, balancing: Memory.energyBalancing, resources: RESOURCES_ALL, settings: Memory.settings };
+    const cut = new Set();
+    const engine = (a, b) => { engine.calls++; return !(cut.has(a) || cut.has(b)); };
+    engine.calls = 0;
+    try {
+        // AC2: fail-soft default and the heap cache
+        delete Game.map.hasTerminalConnection; link.reset();
+        assert(link.connected("W1N1", "W30N30") === true, "0229: connected() defaults to true without hasTerminalConnection");
+        Game.map.hasTerminalConnection = engine; link.reset();
+        cut.add("W30N30");
+        const near = link.connected("W0N46", "E0N46") && link.connected("W1N1", "W1N2");
+        const callsNear = engine.calls;
+        const far = link.connected("W1N1", "W30N30") || link.connected("W30N30", "W1N1");
+        assert(near && callsNear === 0 && !far && engine.calls === 1 && link.connected("W1N1", "W2N2") && engine.calls === 2,
+            "0229: connected() trusts adjacent rooms and caches the engine answer (calls " + engine.calls + ")");
+
+        // AC1: the neutral node never enters the repair list
+        const dmg = require(path.join(PROJECT, "src/utils/damagedStructures"));
+        const node = { id: "node0229", structureType: "terminalNode", hits: 1000, hitsMax: 2000000, pos: new RoomPosition(0, 10, "NODE0229") };
+        const rampart = Object.assign(new OwnedStructure(), { id: "rampart0229", my: true, structureType: STRUCTURE_RAMPART, hits: 1000, hitsMax: 300000, pos: new RoomPosition(20, 20, "NODE0229") });
+        REG[node.id] = node; REG[rampart.id] = rampart;
+        const nodeRoom = { name: "NODE0229", find: (type) => type === FIND_STRUCTURES ? [node, rampart] : [] };
+        Memory.rooms.NODE0229 = { defenseActive: false };
+        dmg.reset(); Game.time++;
+        const listed = dmg.sorted(nodeRoom).map((s) => s.id);
+        assert(listed.indexOf("node0229") < 0 && listed.indexOf("rampart0229") >= 0, "0229: damagedStructures ignores the terminal node (" + listed.join() + ")");
+        delete REG[node.id]; delete REG[rampart.id]; delete Memory.rooms.NODE0229;
+
+        // AC5: relay legs need their own chain
+        const routing = require(path.join(PROJECT, "src/utils/terminalRouting"));
+        Memory.settings = {}; RESOURCES_ALL = ["energy", "Z"];
+        const rSource = "W1N1", rHub = "E2N46", rTarget = "W9N9";
+        const rCost = (n, from, to) => Math.ceil(n * (from === rSource && to === rTarget ? 0.5 : from === rHub ? 0.5 : 0.1));
+        const open = routing.quote(rSource, rTarget, "Z", 100, { calcTransactionCost: rCost, connected: () => true });
+        const firstLegCut = routing.quote(rSource, rTarget, "Z", 100, { calcTransactionCost: rCost, connected: (a, b) => !(a === rSource && b === rHub) });
+        const secondLegCut = routing.quote(rSource, rTarget, "Z", 100, { calcTransactionCost: rCost, connected: (a, b) => !(a === rHub && b === rTarget) });
+        assert(open.route === "relay" && [firstLegCut, secondLegCut].every((q) => q.route === "direct" && q.reason === "relay-disconnected"),
+            "0229: relay quote falls back to direct when a leg is disconnected (" + firstLegCut.reason + ", " + secondLegCut.reason + ")");
+        Memory.settings = saved.settings; RESOURCES_ALL = saved.resources;
+
+        const terminalOps = require(path.join(PROJECT, "src/utils/terminalOps"));
+        const makeStore = (contents, capacity) => Object.assign({
+            getFreeCapacity: () => capacity - Object.keys(contents).reduce((sum, key) => sum + contents[key], 0),
+            getUsedCapacity: () => Object.keys(contents).reduce((sum, key) => sum + contents[key], 0),
+            getCapacity: () => capacity,
+        }, contents);
+        let sends = 0;
+        const makeRoom = (name, storageEnergy, terminalContents) => ({ name, controller: { my: true }, find: () => [],
+            storage: { id: name + "-storage", store: makeStore({ [RESOURCE_ENERGY]: storageEnergy }, 300000) },
+            terminal: { id: name + "-terminal", cooldown: 0, store: makeStore(terminalContents, 300000), send: () => { sends++; return OK; } } });
+
+        // AC3: scoredOrders skips the cheaper order in a disconnected room
+        const seller = makeRoom("W7N140", 20000, { [RESOURCE_ENERGY]: 500, [RESOURCE_OXYGEN]: 20 });
+        Game.rooms = Object.assign({}, saved.rooms, { W7N140: seller });
+        let dealOrderId = null;
+        Game.market = { credits: 100000, incomingTransactions: [], orders: {},
+            getAllOrders: () => [{ id: "cut-buy", roomName: "E30N30", price: 150, remainingAmount: 1000 },
+                { id: "ok-buy", roomName: "E2N39", price: 100, remainingAmount: 1000 }],
+            calcTransactionCost: () => 0, deal: (id) => { dealOrderId = id; return OK; } };
+        cut.clear(); cut.add("E30N30"); link.reset();
+        Memory.terminalOps = { nextId: 1, operations: {}, seenIncoming: {}, events: [], terminalBalance: {} };
+        Memory.terminalOps.operations.sell0229 = { id: "sell0229", kind: "sell", sourceRoom: "W7N140", resourceType: RESOURCE_OXYGEN, amount: 20, remaining: 20,
+            loadedAmount: 20, limit: 90, energyFairPrice: 1, state: "atTerminal", sentAmount: 0, createdTick: Game.time, updatedTick: Game.time };
+        Game.time++;
+        terminalOps.tick();
+        assert(dealOrderId === "ok-buy", "0229: scoredOrders drops orders from a disconnected room (dealt " + dealOrderId + ")");
+        // the diagnostic names the cut chain when it removed the last viable order
+        Game.market.getAllOrders = () => [{ id: "only-cut", roomName: "E30N30", price: 150, remainingAmount: 1000 }];
+        dealOrderId = null;
+        Memory.terminalOps = { nextId: 1, operations: {}, seenIncoming: {}, events: [], terminalBalance: {} };
+        Memory.terminalOps.operations.sell0229b = { id: "sell0229b", kind: "sell", sourceRoom: "W7N140", resourceType: RESOURCE_OXYGEN, amount: 20, remaining: 20,
+            loadedAmount: 20, limit: 90, energyFairPrice: 1, state: "atTerminal", sentAmount: 0, createdTick: Game.time, updatedTick: Game.time };
+        Game.time++;
+        terminalOps.tick();
+        const why = Memory.terminalOps.operations.sell0229b.noCandidate;
+        assert(!dealOrderId && why && /sem conexão de nós de terminal/.test(why.reason),
+            "0229: no-candidate diagnostic names the disconnected orders (" + (why && why.reason) + ")");
+
+        // AC4: transfer() refuses a cut pair; a send waits when the chain breaks after creation
+        Game.market = undefined;
+        const from = makeRoom("W7N150", 20000, { [RESOURCE_ENERGY]: 2000 }), to = makeRoom("W7N160", 0, { [RESOURCE_ENERGY]: 0 });
+        Game.rooms = Object.assign({}, saved.rooms, { W7N150: from, W7N160: to });
+        Memory.terminalOps = { nextId: 1, operations: {}, seenIncoming: {}, events: [], terminalBalance: {} };
+        cut.clear(); cut.add("W7N160"); link.reset();
+        const refused = terminalOps.transfer("W7N150", "W7N160", RESOURCE_ENERGY, 1000);
+        assert(!refused.ok && /sem conexão de nós de terminal/.test(refused.error), "0229: transfer() rejects a disconnected pair");
+        cut.clear(); link.reset();
+        const made = terminalOps.transfer("W7N150", "W7N160", RESOURCE_ENERGY, 1000);
+        const op = made.ok && Memory.terminalOps.operations[made.id];
+        if (op) { op.loadedAmount = op.amount; op.state = "atTerminal"; }
+        cut.add("W7N160"); link.reset(); sends = 0; Game.time++;
+        terminalOps.tick();
+        assert(op && sends === 0 && op.state === "waiting" && /sem conexão/.test(op.error || ""),
+            "0229: tickTransfer holds a send when the pair lost its connection (" + (op && op.state) + ", " + (op && op.error) + ")");
+
+        // AC6: energy balancing names the siege instead of "no-eligible-source"
+        const energyBalancing = require(path.join(PROJECT, "src/rooms/energyBalancing"));
+        const bSource = makeRoom("W7N171", 25000, { [RESOURCE_ENERGY]: 0 }), bTarget = makeRoom("W7N179", 0, { [RESOURCE_ENERGY]: 0 });
+        Game.rooms = Object.assign({}, saved.rooms, { W7N171: bSource, W7N179: bTarget });
+        Game.myRooms = [bSource, bTarget];
+        Memory.terminalOps = { nextId: 1, operations: {}, seenIncoming: {}, events: [], terminalBalance: {} };
+        Memory.energyBalancing = { lastRun: 0, pending: {}, observations: {} };
+        cut.clear(); cut.add("W7N179"); link.reset(); Game.time++;
+        energyBalancing.run();
+        const seen = Memory.energyBalancing.observations.W7N179;
+        assert(seen && seen.reason === "terminal-disconnected" && !Object.keys(Memory.terminalOps.operations).length,
+            "0229: energyBalancing reports terminal-disconnected for an isolated target (" + (seen && seen.reason) + ")");
+        // a pending automatic transfer stuck on the cut chain is cancelled so another source can serve
+        cut.clear(); link.reset();
+        const stuck = terminalOps.transfer("W7N171", "W7N179", RESOURCE_ENERGY, 1000, { automatic: true });
+        const stuckOp = stuck.ok && Memory.terminalOps.operations[stuck.id];
+        if (stuckOp) stuckOp.error = terminalOps.DISCONNECTED + " até W7N179";
+        Memory.energyBalancing = { lastRun: 0, pending: { W7N179: stuck.id }, observations: {} };
+        cut.add("W7N179"); link.reset(); Game.time++;
+        energyBalancing.run();
+        assert(stuckOp && stuckOp.state === "cancelled" && !Memory.energyBalancing.pending.W7N179 &&
+            Memory.energyBalancing.observations.W7N179.reason === "terminal-disconnected",
+            "0229: energyBalancing cancels a pending transfer whose chain was cut (" + (stuckOp && stuckOp.state) + ")");
+
+        // AC7: isolation ignores neighbours, which always transfer directly
+        const iA = makeRoom("W7N181", 0, {}), iB = makeRoom("W7N182", 0, {}), iC = makeRoom("W7N189", 0, {});
+        Game.rooms = Object.assign({}, saved.rooms, { W7N181: iA, W7N182: iB, W7N189: iC });
+        cut.clear(); cut.add("W7N181"); link.reset(); Game.time++;
+        const logged = [];
+        const origConsole = console.log; console.log = (line) => logged.push(String(line));
+        let isoA, isoC;
+        try { isoA = link.isolated("W7N181"); isoC = link.isolated("W7N189"); } finally { console.log = origConsole; }
+        assert(isoA === true && isoC === false && logged.some((line) => /W7N181 isolada/.test(line)),
+            "0229: isolated() flags a room cut off from every non-adjacent terminal");
+
+        // AC8: market helpers skip orders our terminal cannot reach (powerPurchase.plan as the sample)
+        const powerPurchase = require(path.join(PROJECT, "src/utils/powerPurchase"));
+        Game.market = { credits: 100000, orders: {}, calcTransactionCost: () => 0,
+            getAllOrders: () => [{ id: "pw-cut", type: ORDER_SELL, resourceType: RESOURCE_POWER, roomName: "E40N40", price: 1, remainingAmount: 100 },
+                { id: "pw-ok", type: ORDER_SELL, resourceType: RESOURCE_POWER, roomName: "E41N40", price: 2, remainingAmount: 100 }] };
+        cut.clear(); cut.add("E40N40"); link.reset(); Game.time++;
+        const lot = powerPurchase.plan({ name: "W7N181" }, 100, 10, 0);
+        assert(lot.quantity === 100 && lot.ask === 2, "0229: market helpers skip disconnected orders (ask " + lot.ask + ")");
+    } finally {
+        if (saved.has) Game.map.hasTerminalConnection = saved.has; else delete Game.map.hasTerminalConnection;
+        Game.rooms = saved.rooms; Game.myRooms = saved.myRooms; Game.market = saved.market;
+        Memory.terminalOps = saved.ops; Memory.energyBalancing = saved.balancing;
+        RESOURCES_ALL = saved.resources; Memory.settings = saved.settings;
+        link.reset();
+    }
+}
+// END 0229
 require("./tokenHelperCases")(PROJECT, assert).catch((error) => {
     console.error("FAIL: token helper test", error);
     process.exitCode = 1;
