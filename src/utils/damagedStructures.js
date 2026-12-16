@@ -16,6 +16,7 @@ const config = require("./config");
 const roomCache = require("./roomCache");
 const traffic = require("./traffic");
 const rampartRepair = require("./rampartRepair");
+const terminalLink = require("./terminalLink");
 
 const scans = {};
 let listTick = -1;
@@ -32,6 +33,9 @@ function ids(room) {
         for (let i = 0; i < all.length; i++) {
             const s = all[i];
             if (s.structureType === STRUCTURE_CONTROLLER) continue;
+            // ROADMAP 0229: the neutral terminal node regrows on its own and refuses repair;
+            // left in, it topped the critical tier and held every tower and builder on it.
+            if (terminalLink.isNode(s)) continue;
             if (s.hits < s.hitsMax && traffic.worthRepairing(s)) found.push(s.id);
         }
         scan = scans[room.name] = { tick: Game.time, ids: found };

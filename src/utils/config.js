@@ -440,6 +440,13 @@ const defaults = {
         // tops off a couple energy on an already-full target.
         linkReceiveFillRatio: 0.95,
     },
+    // ROADMAP 0229: Terminal Nodes. hasTerminalConnection answers are kept on the heap this
+    // long; isolated() (one of our terminal rooms cut off from every other, non-adjacent one)
+    // is re-checked at most this often per room.
+    terminalLink: {
+        cacheTicks: 50,
+        isolationCheckTicks: 50,
+    },
     terminalRelay: {
         // Quotes stay available, while relay intents remain opt-in until the
         // private key and the ally's RLY protocol are configured in Memory.

@@ -68,6 +68,7 @@ function quote(room, kind, r, quantity, options) {
     };
     orders.forEach((order) => {
         if (!order || own[order.id] || (options.deadOrderIds || []).indexOf(order.id) >= 0 || order.type !== (kind === "buy" ? ORDER_SELL : ORDER_BUY) || order.resourceType !== r || !order.roomName || !(order.price > 0)) return;
+        if (!require("./terminalLink").connected(room.name, order.roomName)) return; // ROADMAP 0229
         // Freight can only worsen the raw price on either side.
         if (kind === "buy" ? order.price > limit : order.price < limit) return;
         const remaining = order.remainingAmount === undefined ? order.amount : order.remainingAmount;
@@ -109,7 +110,8 @@ function observe(room, r, kind, info) {
 function internalSource(room, r, needed, rooms) {
     const ops = require("./terminalOps");
     const donors = rooms.filter((other) => other !== room && other.storage && other.terminal &&
-        !ops.lockConflict("transfer", other.name, room.name, r, true));
+        !ops.lockConflict("transfer", other.name, room.name, r, true) &&
+        require("./terminalLink").connected(other.name, room.name)); // ROADMAP 0229
     for (const donor of donors.sort((a, b) => policy.stock(b, r) - policy.stock(a, r))) {
         const target = policy.targets(donor)[r] || 0;
         const fuel = r === RESOURCE_ENERGY ? policy.terminalReserve(donor) : 0;

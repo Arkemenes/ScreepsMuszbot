@@ -497,6 +497,18 @@ fica em `Memory.settings.terminalRelay.key`; estado/status não a serializa.
 O protocolo RLY ainda requer validação com o aliado: o PDF disponível documenta
 somente mensagens `MSG:`. Nenhum canário é seguro antes dessa confirmação.
 
+**Terminal Nodes (ROADMAP 0229).** Desde a atualização de 2026-12-16, `send()` e
+`deal()` entre salas não vizinhas exigem uma cadeia de nós de terminal ativos.
+`utils/terminalLink.js` é a única fonte da resposta: `connected(a, b)` (vizinhas
+ortogonais e API ausente = true; resposta do engine no heap por
+`terminalLink.cacheTicks`), `isNode()` e `isolated(room)` (sala nossa que não
+alcança nenhuma outra sala nossa não vizinha com terminal; loga a transição e sai em
+`stats.rooms.<sala>.terminalIsolated`). `terminalOps` (ordens candidatas,
+`transfer()`, envio, relay, mensagens), `terminalRouting` (`relay-disconnected`),
+`swingTrade`, `craftPurchaseBook`, `powerPurchase`, `marketFlip`,
+`terminalMessenger` e `energyBalancing` (`terminal-disconnected`) só escolhem pares
+conectados. O nó nunca entra em `damagedStructures`.
+
 `utils/terminalMessenger.js` oferece mensagens manuais entre aliados. Resolve
 automaticamente aliados da lista `hostiles.allies()` para salas RCL 6+ em
 `Memory.rooms` (`owner`/`controllerLevel`, escritos por `rooms/intel.js`); quando há mais de uma sala válida, prefere o destino com
@@ -990,7 +1002,8 @@ mudar reparo antes de construção, tiers ou limiares.
 | `rampartGates.js` | Quais ramparts uma sala deixa um aliado atravessar (portões). Para cada par de saídas: caminho com ramparts bloqueadas; se existe, nada a abrir; senão, caminho com rampart a custo alto (`rampartGates.rampartCost`) e as ramparts sobre ele são portões. Cache de heap por sala, recalculado quando muda o nº de ramparts e a cada 600 ticks. Console `rampartGates()` lista os portões por sala. |
 | `cadence.js` | `due(last, interval)`: trabalho periódico numa grade fixa a partir do tick 0 (base 60), para jobs de intervalos múltiplos caírem no mesmo tick. |
 | `orderBook.js` | Um `Game.market.getAllOrders()` por tick compartilhado por `market` e `marketFlip`. |
-| `damagedStructures.js` | Lista de estruturas danificadas por sala (scan a cada `repair.scanTicks`=5, todo tick sob ataque; ordenada 1x/tick), compartilhada por tower e builder. |
+| `damagedStructures.js` | Lista de estruturas danificadas por sala (scan a cada `repair.scanTicks`=5, todo tick sob ataque; ordenada 1x/tick), compartilhada por tower e builder. Ignora o nó de terminal neutro (0229). |
+| `terminalLink.js` | Terminal Nodes (0229): `connected(a, b)` com cache no heap, `adjacent`, `isNode`, `isolated(room)`. Sem `Game.map.hasTerminalConnection`, tudo conectado. |
 | `rampartRepair.js` | Fonte única de classificação e prioridade de reparo usada por tower e builder. `tier()` usa 0,1%/1% para rampart/wall e 10%/50% para estruturas normais; `priority()` ordena tier → tipo → ratio. `builderMayRepair()` e `towerMayRepair()` mantêm crítico sem gate de storage, exigem storage `>10%` para rampart/wall saudáveis e `>=70%` para hardening. A tower ainda exige 50%/70% de energia própria conforme o tier. |
 | `resourceTiers.js` | Políticas econômicas e gates de storage. `reserveFloor()`/`aboveReserve()` mantêm a reserva geral de 1%; `isStorageAbundant()` continua usando `logistics.storageSatisfactoryRatio` de 50% para economia/link; `isStorageAbove()` e `isStorageAtLeast()` fornecem os gates específicos de reparo defensivo de 10% e 70% sem alterar o balanceamento intersalas. |
 | `energyLedger.js` | Integração da contabilidade de energia (0081/0154-A). invoke observa os call sites WORK existentes sem alterar status/erro nativo; hooks auxiliares acompanham fluxos/cancelamentos/bloqueios. finalize roda sob guard após executores e antes de stats/endTick. record/recordRepair mantêm categorias de spawn/renew/tower; creditBuild/Repair/Upgrade permanecem como API compatível de observação parcial. snapshot devolve as mesmas dez categorias, soma móvel de energyLedger.windowTicks (default60 ticks de jogo). snapshotInfo e events separam estimativa/efeito/qualidade; detalhes por intent são gerados só quando pedidos. Heap local, sem novo scan; stats publica energySpent e energySpentQuality. observeWork=false suspende coleta WORK sem alterar ações. Escopo histórico preservado: waste/decay e build/repair autofinanciado do remoteMiner continuam fora da contabilização. |

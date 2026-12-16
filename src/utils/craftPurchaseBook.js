@@ -1,6 +1,7 @@
 // Scan-local quantities; never persist the order book or game objects.
 const orderBook = require("./orderBook");
 const purchaseCost = require("./purchaseCost");
+const terminalLink = require("./terminalLink");
 
 function create(snapshot) {
     const pricing = require("./marketPricing");
@@ -26,7 +27,8 @@ function create(snapshot) {
             return purchaseCost.evaluate({ resourceType: resource, limit },
                 conservative ? Math.max(o.price, medianAsk) : o.price, q, freight, energyPrice);
         };
-        const sorted = orders(resource).map((o) => {
+        // ROADMAP 0229: only orders our terminal in this room can reach.
+        const sorted = orders(resource).filter((o) => terminalLink.connected(room, o.roomName)).map((o) => {
             const q = Math.min(quantity, available(o));
             return { o, q, evaluation: q > 0 ? evaluate(o, q) : null };
         }).filter((x) => x.evaluation && x.evaluation.ok)
@@ -78,7 +80,7 @@ function create(snapshot) {
     });
     function quoteNet(room, resource, needed) {
         if (resource !== RESOURCE_ENERGY) return quote(room, resource, needed);
-        let low = needed, high = orders(resource).reduce((n, o) => n + available(o), 0);
+        let low = needed, high = orders(resource).filter((o) => terminalLink.connected(room, o.roomName)).reduce((n, o) => n + available(o), 0);
         let result = quote(room, resource, high);
         if (!result.ok || result.netAmount < needed) return Object.assign({}, result, { ok: false, reason: "liq-depth" });
         for (let pass = 0; pass < 32 && low < high; pass++) {

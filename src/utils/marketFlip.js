@@ -11,6 +11,7 @@ const marketPrices = require("./market");
 const terminalOps = require("./terminalOps");
 const marketPricing = require("./marketPricing");
 const cpuTier = require("./cpuTier");
+const terminalLink = require("./terminalLink");
 
 const FINAL_STATES = ["completed", "failed", "cancelled"];
 let lastScanTick = null;
@@ -84,6 +85,15 @@ function eligibleRooms(marketOnly, busyRooms) {
     }).map((name) => Game.rooms[name]);
 }
 function pickRoom(marketOnly, busyRooms) { return eligibleRooms(marketOnly, busyRooms)[0] || null; }
+// evaluateResourceType() runs once per resource in a scan; resolve its pricing room once a tick.
+let pricingMemo = { tick: -1, rooms: null, room: null };
+function pricingRoom() {
+    if (pricingMemo.tick !== Game.time || pricingMemo.rooms !== Game.rooms) {
+        const rooms = eligibleRooms(false);
+        pricingMemo = { tick: Game.time, rooms: Game.rooms, room: rooms.find((room) => !terminalLink.isolated(room.name)) || rooms[0] || null };
+    }
+    return pricingMemo.room;
+}
 // ROADMAP 0111: guardrail now comes from marketPricing's own 7-day history
 // (replaces the old fairPrice * 1.05 ratio, user request 2026-10-01).
 // - buy leg: an ask at/below the 7d median passes with NO guardrail (buying
@@ -113,18 +123,20 @@ function timeMargin(resourceType) {
 function evaluateResourceType(resourceType, grouped, energyPrice) {
     const sellType = typeof ORDER_SELL !== "undefined" ? ORDER_SELL : "sell";
     const buyType = typeof ORDER_BUY !== "undefined" ? ORDER_BUY : "buy";
-    const sellOrder = bestOrder(grouped[resourceType], sellType, false); // what we'd BUY against
-    const buyOrder = bestOrder(grouped[resourceType], buyType, true); // what we'd SELL against
+    const marketOnly = marketOnlyResource(resourceType);
+    const room = marketOnly ? null : pricingRoom();
+    if (!marketOnly && !room) return null;
+    // ROADMAP 0229: price the flip only on orders our terminal can reach.
+    const list = marketOnly ? grouped[resourceType] : (grouped[resourceType] || []).filter((o) => o && terminalLink.connected(room.name, o.roomName));
+    const sellOrder = bestOrder(list, sellType, false); // what we'd BUY against
+    const buyOrder = bestOrder(list, buyType, true); // what we'd SELL against
     if (!sellOrder || !buyOrder) return null;
     const buyPrice = sellOrder.price, sellPrice = buyOrder.price;
     if (!(sellPrice > buyPrice)) return null;
     const quantity = Math.min(orderAmount(sellOrder), orderAmount(buyOrder));
     if (quantity <= 0) return null;
-    const marketOnly = marketOnlyResource(resourceType);
     let energyFeeCredits = 0;
     if (!marketOnly) {
-        const room = pickRoom(false);
-        if (!room) return null;
         const feeUnits = txCost(quantity, room.name, sellOrder.roomName) + txCost(quantity, room.name, buyOrder.roomName);
         energyFeeCredits = feeUnits * (energyPrice || 0);
     }
@@ -132,6 +144,8 @@ function evaluateResourceType(resourceType, grouped, energyPrice) {
     const netProfit = (sellPrice - buyPrice) * quantity - energyFeeCredits;
     return {
         resourceType, buyPrice, sellPrice, quantity, marketOnly, cost,
+        // ROADMAP 0229: the room that opens the flip must reach the bid it will sell into
+        bidRoom: marketOnly ? null : buyOrder.roomName,
         netProfit, netProfitRatio: cost > 0 ? netProfit / cost : 0,
         guardrailReason: guardrailReason(resourceType, sellOrder, buyOrder, quantity),
         timeMargin: timeMargin(resourceType),
@@ -156,13 +170,16 @@ function openFlip(candidate, quantity, expectedNetProfit) {
     // operation on the same resource must not block the flip everywhere.
     let room = null, response = null;
     for (const candidateRoom of eligibleRooms(candidate.marketOnly, busyRooms(mem))) {
+        if (!candidate.marketOnly && candidate.bidRoom && !terminalLink.connected(candidateRoom.name, candidate.bidRoom)) continue; // ROADMAP 0229
         // The executor's limit includes the buy leg's freight; the flip's profit
         // calculation already budgets that freight independently of the raw ask.
         const energy = marketPrices.snapshot();
         const energyPrice = energy && energy.resources && energy.resources[RESOURCE_ENERGY] && energy.resources[RESOURCE_ENERGY].fairPrice || 0;
-        const asks = orderBook.matching(ORDER_SELL, candidate.resourceType).filter((o) => o.price <= candidate.buyPrice && orderAmount(o) >= quantity);
+        const asks = orderBook.matching(ORDER_SELL, candidate.resourceType).filter((o) => o.price <= candidate.buyPrice && orderAmount(o) >= quantity &&
+            (candidate.marketOnly || terminalLink.connected(candidateRoom.name, o.roomName))); // ROADMAP 0229
         const ceiling = asks.reduce((best, o) => Math.min(best, terminalOps.evaluatePurchase({ resourceType: candidate.resourceType, limit: Infinity }, o.price, quantity,
             candidate.marketOnly ? 0 : txCost(quantity, candidateRoom.name, o.roomName), energyPrice).effective), Infinity);
+        if (!candidate.marketOnly && !asks.length) continue; // ROADMAP 0229: no ask this room can reach
         const buyLimit = Number.isFinite(ceiling) ? ceiling : candidate.buyPrice;
         const attempt = terminalOps.buy(candidateRoom.name, candidate.resourceType, quantity, buyLimit, false, true,
             { automaticPurchase: true, owner: { kind: "flip", id: candidateRoom.name + ":" + candidate.resourceType + ":" + Game.time } });

@@ -94,6 +94,7 @@ function plan(room, wanted, ceiling, energyFair) {
     const rows = [];
     for (const order of quote.orders) {
         if (!order || !(order.price > 0) || !order.roomName || own[order.id]) continue;
+        if (!require("./terminalLink").connected(room.name, order.roomName)) continue; // ROADMAP 0229
         const amount = order.remainingAmount === undefined ? order.amount || 0 : order.remainingAmount;
         if (!(amount > 0)) continue;
         const probe = Math.min(amount, wanted);

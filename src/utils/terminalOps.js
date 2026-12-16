@@ -17,6 +17,9 @@ const listingLifecycle = require("./listingLifecycle");
 const terminalPowerCost = require("./terminalPowerCost");
 const terminalMessenger = require("./terminalMessenger");
 const terminalRouting = require("./terminalRouting");
+const terminalLink = require("./terminalLink");
+// ROADMAP 0229: send()/deal() between rooms without a terminal-node chain fail.
+const DISCONNECTED = "sem conexão de nós de terminal";
 const hostiles = require("./hostiles");
 const cpuTier = require("./cpuTier");
 const memoryFlush = require("./memoryFlush");
@@ -221,6 +224,7 @@ function transfer(from, to, resourceType, value, options) {
     if (!source || !target || from === to) return result(false, "origem/destino precisa ser sala própria com storage e terminal");
     if (!validResource(resourceType) || marketOnlyResource(resourceType) || !amount(value)) return result(false, "recurso ou quantidade inválido para transferência física");
     if (lockConflict("transfer", from, to, resourceType, !!(options && options.automatic))) return result(false, "já existe uma operação concorrente para este terminal/recurso");
+    if (!terminalLink.connected(from, to)) return result(false, DISCONNECTED + " entre " + from + " e " + to);
     const cost = txCost(value, from, to);
     const quote = quoteTransfer(from, to, resourceType, value, options);
     const route = quote.ok && quote.route === "relay" ? "relay" : "direct";
@@ -448,6 +452,8 @@ function scoredOrders(op, candidatesOnly = false) {
         if (!candidatesOnly) return true;
         if (!(op.remaining > 0) || (op.kind === "sell" && !op.marketOnly && !(op.loadedAmount > 0)) ||
             dead.indexOf(order.id) >= 0) return false;
+        // ROADMAP 0229: an order whose room our terminal cannot reach would only burn deal() retries.
+        if (!op.marketOnly && !terminalLink.connected(op.sourceRoom, order.roomName)) return false;
         return op.kind === "buy" ? order.price <= op.limit : op.effectiveLimit || order.price >= op.limit;
     }).map((order) => {
         const quantity = Math.min(op.remaining, orderAmount(order), op.kind === "sell" && !op.marketOnly ? (op.loadedAmount || 0) : op.remaining);
@@ -527,8 +533,18 @@ function reportNoCandidate(op) {
     const outcome = op.createListing ? "indo para listagem própria" : "aguardando nova ordem elegível (createListing:false, sem listar o restante)";
     const evaluated = scoredOrders(op).filter((item) => item.quantity > 0);
     const dead = orderRetry.excluded(op);
-    const scored = evaluated.filter((item) => !dead.includes(item.order.id));
+    const viable = evaluated.filter((item) => !dead.includes(item.order.id));
+    // ROADMAP 0229: orders our terminal cannot reach never become candidates; name that cause.
+    const scored = viable.filter((item) => op.marketOnly || terminalLink.connected(op.sourceRoom, item.order.roomName));
     const head = "[terminalOps] " + op.id + " (" + op.kind + " " + op.resourceType + " em " + op.sourceRoom + "): ";
+    if (viable.length && !scored.length) {
+        const reason = DISCONNECTED + " até as salas das ordens";
+        const changed = !op.noCandidate || op.noCandidate.reason !== reason;
+        op.noCandidate = { ok: false, tick: Game.time, limit: op.limit, reason, best: null,
+            excludedOrders: viable.map((item) => item.order.id), unreachableOrders: viable.length, owner: claims.owner(op) };
+        if (logDue || changed) { op.noCandidateLogTick = Game.time; console.log(head + reason + ", " + outcome + " (limite " + op.limit + ")"); }
+        return;
+    }
     if (!scored.length) {
         const reason = evaluated.length ? "orders-without-confirmed-trade" : "nenhuma ordem no mercado";
         const changed = !op.noCandidate || op.noCandidate.reason !== reason;
@@ -538,10 +554,11 @@ function reportNoCandidate(op) {
         return;
     }
     const best = scored.sort((a, b) => op.kind === "buy" ? a.effective - b.effective : b.effective - a.effective)[0];
+    const unreachableOrders = viable.length - scored.length;
     if (op.kind === "buy") {
         const reason = best.reason || "aguardando recursos/créditos/capacidade para executar";
         const changed = !op.noCandidate || op.noCandidate.reason !== reason;
-        op.noCandidate = Object.assign({}, best, { order: undefined, tick: Game.time, reason,
+        op.noCandidate = Object.assign({}, best, { order: undefined, tick: Game.time, reason, unreachableOrders,
             best: { id: best.order.id, room: best.order.roomName, price: best.order.price }, owner: claims.owner(op) });
         if (logDue || changed) { op.noCandidateLogTick = Game.time; console.log(head + reason + "; bruto " + best.quantity + ", líquido " + best.netAmount + ", frete " + best.cost + ", efetivo " + best.effective + ", máximo " + op.limit); }
         return;
@@ -557,7 +574,7 @@ function reportNoCandidate(op) {
         : !priceOk ? "nenhuma ordem cobre o limite " + op.limit + " (preço bruto)"
         : "a melhor ordem cobre o limite " + op.limit + " mas a taxa de entrega excede " + (maxFeeRatio * 100) + "% do valor";
     op.noCandidate = {
-        tick: Game.time, limit: op.limit, reason,
+        tick: Game.time, limit: op.limit, reason, unreachableOrders,
         best: { room: best.order.roomName || "conta", price: best.order.price, deliveryEnergy: best.cost, effective: +best.effective.toFixed(3) },
     };
     if (logDue) {
@@ -1594,6 +1611,12 @@ function startRelaySend(op, source, phaseName, quantity, resourceType, freight) 
     if (source.terminal.cooldown) { terminalReport.blocked(source.name); op.error = "terminal em cooldown"; touch(op, phaseName === "funding" ? "fundingConfirmed" : "atTerminal"); return false; }
     const description = relayDescription(op, phaseName);
     if (!description) { op.error = "relay key, username or description invalid"; touch(op, "held"); return false; }
+    // Both legs must still have a node chain. The state is left as is: a paid relay keeps
+    // fundingConfirmed, so its funding deadline still moves it to fundingUncertain.
+    const fresh = { fresh: phaseName !== "funding" };
+    if (!terminalLink.connected(source.name, op.relay.hub, fresh) || !terminalLink.connected(op.relay.hub, op.targetRoom, fresh)) {
+        op.error = DISCONNECTED + " no relay " + source.name + " -> " + op.relay.hub + " -> " + op.targetRoom; return false;
+    }
     const required = freight + (resourceType === RESOURCE_ENERGY ? quantity : 0);
     const freeFuel = storeValue(source.terminal.store, RESOURCE_ENERGY) -
         managedTerminalIncrease(source.name, RESOURCE_ENERGY, activeForRoom(source.name).filter((other) => other.id !== op.id));
@@ -1788,6 +1811,9 @@ function tickTransfer(op, source, target) {
         const freeFuel = storeValue(source.terminal.store, RESOURCE_ENERGY) -
             managedTerminalIncrease(source.name, RESOURCE_ENERGY, activeForRoom(source.name).filter((other) => other.id !== op.id));
         if (freeFuel < required) { op.error = "energia de taxa insuficiente"; return; }
+        // ROADMAP 0229: the pair may have lost its node chain after the transfer was created;
+        // hold the cargo in the terminal and retry instead of spending a failing send().
+        if (!terminalLink.connected(source.name, op.targetRoom)) { op.error = DISCONNECTED + " até " + op.targetRoom; touch(op, "waiting"); return; }
         touch(op, "executing");
         const status = source.terminal.send(op.resourceType, op.remaining, op.targetRoom, "terminal operation " + op.id);
         if (status === OK) claimTerminal(source.name);
@@ -1921,6 +1947,7 @@ function dispatchTerminalMessage() {
         const source = Game.rooms[name], terminal = source && source.terminal;
         if (!source || !source.controller || !source.controller.my || !terminal || terminal.my === false ||
             typeof terminal.send !== "function" || terminal.cooldown || terminalBusy(name)) continue;
+        if (!terminalLink.connected(name, message.to)) continue;
         let freight;
         try { freight = txCost(1, name, message.to); } catch (error) { continue; }
         if (!Number.isFinite(freight) || freight < 0) continue;
@@ -1932,6 +1959,10 @@ function dispatchTerminalMessage() {
         if (freeEnergy < 1 + freight) { message.lastError = "insufficient unreserved terminal energy"; continue; }
         if (!chosen || freight < chosen.freight) chosen = { name, terminal, freight };
     }
+    if (!chosen && !Object.keys(Game.rooms).some((name) => {
+        const room = Game.rooms[name];
+        return room && room.controller && room.controller.my && room.terminal && terminalLink.connected(name, message.to);
+    })) { message.lastError = DISCONNECTED + " até " + message.to; terminalMessenger.defer(message.id); return; }
     if (!chosen) { message.lastError = message.lastError || "no owned terminal is ready"; return; }
     const status = chosen.terminal.send(RESOURCE_ENERGY, 1, message.to, terminalMessenger.PREFIX + message.text);
     if (status !== OK) { message.lastError = "terminal.send returned " + status; return; }
@@ -2328,4 +2359,4 @@ global.terminalOperation = (id) => {
     const op = operation(id);
     return op ? JSON.stringify(op, null, 2) : "[terminalOps] operação desconhecida: " + id;
 };
-module.exports = { perf, lockConflict, transfer, quoteTransfer, buy, sell, sellLot, saleAvailable, evaluatePurchase: purchaseCost.evaluate, cancel, tick, runHauler, operation, activeForRoom, txCost, stats, marketTransactionStats, terminalTransferStats, terminalNetworkStats, terminalRelayStats, relayStatus, setRelayEnabled };
+module.exports = { DISCONNECTED, perf, lockConflict, transfer, quoteTransfer, buy, sell, sellLot, saleAvailable, evaluatePurchase: purchaseCost.evaluate, cancel, tick, runHauler, operation, activeForRoom, txCost, stats, marketTransactionStats, terminalTransferStats, terminalNetworkStats, terminalRelayStats, relayStatus, setRelayEnabled };
