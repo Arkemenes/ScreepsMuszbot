@@ -44,9 +44,9 @@ Sem `Game.map.hasTerminalConnection` (servidor privado, smoke) tudo segue como a
 
 ## Risks & mitigations
 
-- **Tipo exato do nó desconhecido** (`structureType`): `isNode` aceita a constante do engine,
-  `"terminalNode"` e o nome do construtor. Conferir no jogo após o deploy.
-- **Código de erro de envio sem conexão desconhecido:** o filtro evita a chamada; se escapar, o
-  tratamento atual (`waiting`/retry) continua valendo.
-- **Cache de 50 ticks:** uma cadeia que cai pode custar no máximo uma tentativa falha por par
-  até o cache vencer.
+- **Tipo do nó:** a doc confirma `STRUCTURE_TERMINAL_NODE = "terminalNode"`; `isNode` aceita ambos.
+- **Envio sem conexão:** a doc confirma `ERR_NO_PATH` em `send()` e `deal()`. O filtro evita a
+  chamada; se o cache estiver velho, o `ERR_NO_PATH` marca o par como desconectado
+  (`markDisconnected`) e a operação espera com o erro de conexão.
+- **Cache de 50 ticks:** uma cadeia que cai custa no máximo uma tentativa falha por par, que já
+  corrige o cache.

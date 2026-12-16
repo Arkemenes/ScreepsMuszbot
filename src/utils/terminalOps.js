@@ -721,6 +721,11 @@ function executeDeal(op, target, selected) {
             shortCargo(op, storeValue(target.terminal.store, op.resourceType), candidate.quantity, true);
             return;
         }
+        if (status === ERR_NO_PATH && !op.marketOnly) {
+            // ROADMAP 0229: the order's room lost its node chain since the cached check.
+            terminalLink.markDisconnected(op.sourceRoom, candidate.order.roomName);
+            op.error = DISCONNECTED + " até " + candidate.order.roomName; touch(op, "waiting"); return;
+        }
         op.error = "deal retornou " + status; touch(op, "waiting"); return;
     }
     // deal() only REGISTERS an intent - the engine executes it after the
@@ -1623,6 +1628,12 @@ function startRelaySend(op, source, phaseName, quantity, resourceType, freight) 
     if (freeFuel < required) { op.error = "energia de relay insuficiente"; touch(op, phaseName === "funding" ? "fundingConfirmed" : "atTerminal"); return false; }
     const multiplier = terminalPowerCost.multiplier(source.terminal);
     const status = source.terminal.send(resourceType, quantity, op.relay.hub, description);
+    if (status === ERR_NO_PATH) {
+        // ROADMAP 0229: same as the pre-send check - keep the state so a paid relay still
+        // reaches its funding deadline (fundingConfirmed -> fundingUncertain).
+        terminalLink.markDisconnected(source.name, op.relay.hub);
+        op.error = DISCONNECTED + " no relay " + source.name + " -> " + op.relay.hub; return false;
+    }
     if (status !== OK) { op.error = "relay send retornou " + status; touch(op, phaseName === "funding" ? "fundingConfirmed" : "atTerminal"); return false; }
     claimTerminal(source.name);
     op.pendingSend = { relayPhase: phaseName, tick: Game.time, from: source.name, to: op.relay.hub,
@@ -1825,6 +1836,10 @@ function tickTransfer(op, source, target) {
                 targetBefore: storeValue(target.terminal.store, op.resourceType) };
             touch(op, "awaitingReceipt"); return;
         }
+        else if (status === ERR_NO_PATH) {
+            terminalLink.markDisconnected(source.name, op.targetRoom); // ROADMAP 0229
+            op.error = DISCONNECTED + " até " + op.targetRoom; touch(op, "waiting");
+        }
         else { op.error = "send retornou " + status; touch(op, "waiting"); }
     }
     // Compare/request the amount still owed, not op.amount (the original
@@ -1965,6 +1980,7 @@ function dispatchTerminalMessage() {
     })) { message.lastError = DISCONNECTED + " até " + message.to; terminalMessenger.defer(message.id); return; }
     if (!chosen) { message.lastError = message.lastError || "no owned terminal is ready"; return; }
     const status = chosen.terminal.send(RESOURCE_ENERGY, 1, message.to, terminalMessenger.PREFIX + message.text);
+    if (status === ERR_NO_PATH) terminalLink.markDisconnected(chosen.name, message.to); // ROADMAP 0229
     if (status !== OK) { message.lastError = "terminal.send returned " + status; return; }
     claimTerminal(chosen.name);
     terminalMessenger.markSent(message.id, { from: chosen.name, freight: chosen.freight });
