@@ -3,7 +3,8 @@
 - **Status:** done
 - **Owner:** Arkemenes / Lead
 - **Created:** 2026-12-16
-- **Origem:** atualização "Terminal Nodes" do Screeps World (Steam, 2026-12-16)
+- **Origem:** atualização "Terminal Nodes" do Screeps World (Steam, 2026-12-16) e a doc da API
+  (`screeps/docs`: `api/source/StructureTerminalNode.md`, `Map.md`, `StructureTerminal.md`)
 
 ## Problem
 
@@ -13,6 +14,13 @@ exigir uma cadeia de nós ativos para `StructureTerminal.send()` e `Game.market.
 salas que não são ortogonalmente adjacentes. A conexão se consulta com
 `Game.map.hasTerminalConnection(roomName1, roomName2)`. Um nó destruído deixa uma ruína por 500
 ticks; o nó novo nasce inativo e só ativa depois de regenerar os hits (~5000 ticks).
+
+Pela doc: o tipo é `STRUCTURE_TERMINAL_NODE` (`"terminalNode"`), herda só de `Structure` e
+continua ativo mesmo danificado. Duas salas não vizinhas se conectam quando **cada uma faz
+divisa com uma sala que tem nó ativo** de uma mesma cadeia; **o nó da própria sala com terminal
+não conta**. A resposta vale para o tick inteiro (nós ativos no início dele). `send()` e
+`deal()` sem conexão devolvem `ERR_NO_PATH`; `StructureTower.repair` devolve
+`ERR_INVALID_TARGET` para o nó; `calcTransactionCost` não depende da cadeia.
 
 Isso afeta o bot em três pontos:
 
@@ -24,8 +32,8 @@ Isso afeta o bot em três pontos:
    sala sem cadeia continua vencendo a ordenação e queimando um `deal()` a cada
    `dealRetryTicks`. Um `send()` para uma sala desconectada falha e a operação volta a
    `waiting` sem dizer por quê.
-3. **Sala isolada (defesa).** Um inimigo pode destruir o nó de uma sala nossa para cortá-la do
-   mercado e das nossas outras salas antes de um ataque. Hoje o balanceamento de energia
+3. **Sala isolada (defesa).** Um inimigo pode destruir os nós das (até 4) salas que fazem divisa
+   com uma sala nossa para cortá-la do mercado e das nossas outras salas antes de um ataque. Hoje o balanceamento de energia
    continuaria escolhendo uma origem que não alcança a sala sitiada, e nada mostra que ela está
    isolada.
 
@@ -92,6 +100,9 @@ Isso afeta o bot em três pontos:
    `powerPurchase` e `terminalMessenger`: `"0229: market helpers skip disconnected orders"`
    (`powerPurchase.plan` como amostra no smoke; os demais ficam com a revisão).
 9. `"0229: stats publish terminalIsolated per room"`.
+10. `"0229: ERR_NO_PATH from send() marks the pair disconnected"` — um `ERR_NO_PATH` de
+    `send()`/`deal()` grava o par como desconectado no cache (`terminalLink.markDisconnected`)
+    e a operação fica em `waiting` com o erro de conexão.
 
 ## Constitution check
 

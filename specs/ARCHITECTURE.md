@@ -501,7 +501,8 @@ somente mensagens `MSG:`. Nenhum canário é seguro antes dessa confirmação.
 `deal()` entre salas não vizinhas exigem uma cadeia de nós de terminal ativos.
 `utils/terminalLink.js` é a única fonte da resposta: `connected(a, b)` (vizinhas
 ortogonais e API ausente = true; resposta do engine no heap por
-`terminalLink.cacheTicks`), `isNode()` e `isolated(room)` (sala nossa que não
+`terminalLink.cacheTicks`, corrigida por `markDisconnected` quando `send()`/`deal()`
+devolvem `ERR_NO_PATH`), `isNode()` e `isolated(room)` (sala nossa que não
 alcança nenhuma outra sala nossa não vizinha com terminal; loga a transição e sai em
 `stats.rooms.<sala>.terminalIsolated`). `terminalOps` (ordens candidatas,
 `transfer()`, envio, relay, mensagens), `terminalRouting` (`relay-disconnected`),

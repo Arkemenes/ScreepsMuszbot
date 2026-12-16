@@ -1,11 +1,15 @@
 "use strict";
 // Terminal Nodes (Screeps World update of 2026-12-16, ROADMAP 0229).
 //
-// Every room holds a neutral StructureTerminalNode on a wall tile. terminal.send() and
-// Game.market.deal() between rooms that are not orthogonally adjacent need an unbroken chain of
-// ACTIVE nodes; Game.map.hasTerminalConnection(a, b) answers whether one exists. A destroyed
-// node leaves a ruin for 500 ticks and its replacement stays inactive until it regrows to full
-// hits (~5000 ticks), so an enemy can cut one of our rooms off before attacking it.
+// Every room holds a neutral StructureTerminalNode (STRUCTURE_TERMINAL_NODE, "terminalNode") on
+// a wall tile. Per the API docs (screeps/docs api/source/Map.md, StructureTerminalNode.md):
+// rooms sharing a side trade directly; other rooms are connected when each shares a side with
+// a room holding an ACTIVE node of one chain of side-sharing node rooms. The terminal rooms'
+// own nodes do not count. The answer is fixed for the tick (nodes active at its start).
+// send()/deal() to an unconnected room return ERR_NO_PATH. A destroyed node leaves a ruin for
+// 500 ticks; its replacement is inactive until it regrows to full hits (~5000 ticks). So an
+// enemy cuts one of our rooms off from every non-adjacent room by killing the nodes of its
+// (up to 4) side neighbours; those neighbours can still trade with it directly.
 //
 //   connected(a, b[, { fresh }])  may a terminal in room a reach room b this tick? true for the same room,
 //                     orthogonal neighbours, a missing room name (account-wide market orders),
@@ -122,10 +126,17 @@ function isolated(roomName) {
     return value;
 }
 
+// The engine answered ERR_NO_PATH: trust that over a cached "connected" until it expires.
+function markDisconnected(a, b) {
+    if (!a || !b || a === b || adjacent(a, b)) return;
+    const key = a < b ? a + "|" + b : b + "|" + a;
+    remember(key, { tick: Game.time, value: false }, Math.max(1, cacheTicks()));
+}
+
 // Tests build fresh worlds per case.
 function reset() {
     pairs = new Map();
     Object.keys(isolation).forEach((name) => delete isolation[name]);
 }
 
-module.exports = { connected, adjacent, isNode, isolated, reset, NODE_TYPE };
+module.exports = { connected, markDisconnected, adjacent, isNode, isolated, reset, NODE_TYPE };

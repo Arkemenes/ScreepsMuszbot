@@ -21667,10 +21667,10 @@ require("./simulationLabCases")(PROJECT, assert);
             getUsedCapacity: () => Object.keys(contents).reduce((sum, key) => sum + contents[key], 0),
             getCapacity: () => capacity,
         }, contents);
-        let sends = 0;
+        let sends = 0, sendResult = OK;
         const makeRoom = (name, storageEnergy, terminalContents) => ({ name, controller: { my: true }, find: () => [],
             storage: { id: name + "-storage", store: makeStore({ [RESOURCE_ENERGY]: storageEnergy }, 300000) },
-            terminal: { id: name + "-terminal", cooldown: 0, store: makeStore(terminalContents, 300000), send: () => { sends++; return OK; } } });
+            terminal: { id: name + "-terminal", cooldown: 0, store: makeStore(terminalContents, 300000), send: () => { sends++; return sendResult; } } });
 
         // AC3: scoredOrders skips the cheaper order in a disconnected room
         const seller = makeRoom("W7N140", 20000, { [RESOURCE_ENERGY]: 500, [RESOURCE_OXYGEN]: 20 });
@@ -21715,6 +21715,19 @@ require("./simulationLabCases")(PROJECT, assert);
         terminalOps.tick();
         assert(op && sends === 0 && op.state === "waiting" && /sem conexão/.test(op.error || ""),
             "0229: tickTransfer holds a send when the pair lost its connection (" + (op && op.state) + ", " + (op && op.error) + ")");
+        // the engine's ERR_NO_PATH wins over a cached "connected" (docs: send/deal return it when not connected)
+        if (op) global.cancelTerminalOperation(op.id);
+        Memory.terminalOps = { nextId: 1, operations: {}, seenIncoming: {}, events: [], terminalBalance: {} };
+        cut.clear(); link.reset();
+        const noPath = terminalOps.transfer("W7N150", "W7N160", RESOURCE_ENERGY, 1000);
+        const noPathOp = noPath.ok && Memory.terminalOps.operations[noPath.id];
+        if (noPathOp) { noPathOp.loadedAmount = noPathOp.amount; noPathOp.state = "atTerminal"; }
+        sendResult = ERR_NO_PATH; sends = 0; Game.time++;
+        terminalOps.tick();
+        sendResult = OK;
+        assert(noPathOp && sends === 1 && noPathOp.state === "waiting" && /sem conexão de nós de terminal/.test(noPathOp.error || "") &&
+            link.connected("W7N150", "W7N160") === false,
+            "0229: ERR_NO_PATH from send() marks the pair disconnected (" + (noPathOp && noPathOp.error) + ")");
 
         // AC6: energy balancing names the siege instead of "no-eligible-source"
         const energyBalancing = require(path.join(PROJECT, "src/rooms/energyBalancing"));
