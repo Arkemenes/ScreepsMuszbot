@@ -59,7 +59,9 @@ Isso afeta o bot em três pontos:
   - `isolated(roomName)`: há pelo menos uma outra sala nossa com terminal que não é vizinha e
     nenhuma delas está conectada. Calculado no máximo a cada `terminalLink.isolationCheckTicks`
     (padrão 50). Loga `[terminalLink] <sala> isolada` / `reconectada` na transição.
-- `utils/damagedStructures.ids()` ignora o nó (`isNode`).
+- `utils/damagedStructures.ids()` ignora o nó (`isNode`) e, como manda a doc de `Creep.repair`,
+  todo tipo fora de `CONSTRUCTION_COST` (invader core, power bank, keeper lair), que o motor
+  recusa reparar. Sem a tabela `CONSTRUCTION_COST` (smoke), só o nó sai.
 - Filtro de conexão nos pontos de escolha de ordens: `terminalOps.scoredOrders()` (só com
   `candidatesOnly`), `swingTrade.quote()`, `craftPurchaseBook.quote()`,
   `marketFlip` (pernas de compra e venda) e `powerPurchase`.
@@ -86,6 +88,8 @@ Isso afeta o bot em três pontos:
 
 1. `"0229: damagedStructures ignores the terminal node"` — um nó com `hits < hitsMax` na sala não
    aparece em `damagedStructures.sorted(room)`, e um rampart danificado aparece.
+   `"0229: damagedStructures skips types outside CONSTRUCTION_COST"` e
+   `"0229: damagedStructures keeps unknown types when CONSTRUCTION_COST is missing"`.
 2. `"0229: connected() defaults to true without hasTerminalConnection"` e
    `"0229: connected() trusts adjacent rooms and caches the engine answer"`.
 3. `"0229: scoredOrders drops orders from a disconnected room"` — com

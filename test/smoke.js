@@ -21648,6 +21648,14 @@ require("./simulationLabCases")(PROJECT, assert);
         const listed = dmg.sorted(nodeRoom).map((s) => s.id);
         assert(listed.indexOf("node0229") < 0 && listed.indexOf("rampart0229") >= 0, "0229: damagedStructures ignores the terminal node (" + listed.join() + ")");
         delete REG[node.id]; delete REG[rampart.id]; delete Memory.rooms.NODE0229;
+        // Only buildable types (CONSTRUCTION_COST) are repairable; without the table, all are.
+        const hadCost = typeof CONSTRUCTION_COST !== "undefined", oldCost = hadCost ? CONSTRUCTION_COST : undefined;
+        global.CONSTRUCTION_COST = { rampart: 1, road: 300 };
+        const core = { structureType: "invaderCore" }, ownRampart = { structureType: STRUCTURE_RAMPART };
+        assert(!dmg.repairable(core) && dmg.repairable(ownRampart) && !dmg.repairable(node),
+            "0229: damagedStructures skips types outside CONSTRUCTION_COST");
+        if (hadCost) global.CONSTRUCTION_COST = oldCost; else delete global.CONSTRUCTION_COST;
+        assert(dmg.repairable(core) && !dmg.repairable(node), "0229: damagedStructures keeps unknown types when CONSTRUCTION_COST is missing");
 
         // AC5: relay legs need their own chain
         const routing = require(path.join(PROJECT, "src/utils/terminalRouting"));
