@@ -23,6 +23,15 @@ let listTick = -1;
 let sortedLists = {};
 let criticalLists = {};
 
+// The engine repairs only buildable types (Creep.repair/StructureTower.repair check
+// CONSTRUCTION_COST): an invader core, power bank, keeper lair or terminal node is refused.
+// Left in, such a target sits at the top of the list and holds towers and builders on it.
+function repairable(s) {
+    if (terminalLink.isNode(s)) return false;
+    if (typeof CONSTRUCTION_COST !== "object" || !CONSTRUCTION_COST) return true;
+    return Object.prototype.hasOwnProperty.call(CONSTRUCTION_COST, s.structureType);
+}
+
 function ids(room) {
     const mem = Memory.rooms && Memory.rooms[room.name];
     const interval = Math.max(1, Number(config.get("repair.scanTicks", 5)) || 5);
@@ -35,7 +44,7 @@ function ids(room) {
             if (s.structureType === STRUCTURE_CONTROLLER) continue;
             // ROADMAP 0229: the neutral terminal node regrows on its own and refuses repair;
             // left in, it topped the critical tier and held every tower and builder on it.
-            if (terminalLink.isNode(s)) continue;
+            if (!repairable(s)) continue;
             if (s.hits < s.hitsMax && traffic.worthRepairing(s)) found.push(s.id);
         }
         scan = scans[room.name] = { tick: Game.time, ids: found };
@@ -102,4 +111,4 @@ function reset() {
     criticalLists = {};
 }
 
-module.exports = { ids, sorted, critical, reset };
+module.exports = { ids, sorted, critical, reset, repairable };

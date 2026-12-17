@@ -10,5 +10,7 @@
   - verify: smoke `0229: market helpers skip disconnected orders`
 - [x] 5. `energyBalancing` + `stats.terminalIsolated` `(AC6, AC7)`
   - verify: smoke `0229: energyBalancing reports terminal-disconnected ...`, `0229: stats publish terminalIsolated per room`
+- [x] 2b. `damagedStructures.repairable()`: só tipos de `CONSTRUCTION_COST` `(AC1)`
+  - verify: smoke `0229: damagedStructures skips types outside CONSTRUCTION_COST`
 - [x] 6. Revisão independente (outra família de modelo), `npx grunt`, `ROADMAP.md`, `ARCHITECTURE.md`
   - verify: smoke verde, `dist/main.js` gerado
